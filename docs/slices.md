@@ -91,12 +91,15 @@ Facts learned in one slice that a later slice must respect.
   the answer as its result, as Pi's coding agent does; calls in one round run at once. The owner's
   message ends a wait, and that answer then reaches the Thread once as a steered
   `dorf.subagent-report` entry, so the page knows its author without reading the text. Nothing is a
-  follow-up. Pi Durable 1.5.0 has no `notify` or parked tools, so a call waits in memory and the
-  agent's restart replays it by request ID; park instead once a release has them. The idle pause
+  follow-up. Nothing waits in memory: each message gets a reporter task that its submission notifies
+  (`notify`, `SubmissionSettled`), and the call parks on a `dorf.subagent-wake` signal. The reporter
+  signals a call still waiting, or else steers the answer to the Thread with `onAbort: "keep"`, so a
+  stop does not drop it. The owner's message signals every waiting call in the commit after the one
+  that admits it: a commit reads no table after its first write, and both read the task table. The idle pause
   skips a Thread while one of its subagents works. Deleting a Thread aborts with
   `background: true`, which stops its subagents. A subagent runs on the Thread's model and thinking
   level unless its first call names another model.
-  Pi 1.5.0's example returns `content` from the tool, but tools must return `output`.
+  Pi 1.7.0's example 22 still returns `content` from the tool, but tools must return `output`.
 - Known limits of jobs: `read`, `write` and `edit` calls in flight during a drain or router roll
   still fail once. A call cut off by more agent restarts than Pi's `restartLimit` (5) ends while
   its job runs on. A timeout restarts its clock after an agent restart. Output that is not UTF-8

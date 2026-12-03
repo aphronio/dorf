@@ -6,7 +6,7 @@ import { REPO } from "./github.ts";
 import { pauseWhenIdle } from "./idle.ts";
 import { Quoted, type QuotedData } from "./quotes.ts";
 import type { Sandboxes } from "./sandbox.ts";
-import { placeStopped, Subagents, subagentsOf } from "./subagent.ts";
+import { endWaits, placeStopped, Subagents, subagentsOf } from "./subagent.ts";
 import { ThreadList, type ThreadSummary } from "./thread-list.ts";
 import { ThreadSandbox } from "./thread-sandbox.ts";
 import type { threadStart } from "./thread-start.ts";
@@ -225,6 +225,7 @@ export class Threads {
 			if (thread) thread.askedAt = new Date().toISOString();
 		}, context);
 		await conversation.submit({ type: "input", content, entry, whenBusy: "steer" }, context);
+		await conversation.commit((tx) => endWaits(tx, id), context);
 		return true;
 	}
 

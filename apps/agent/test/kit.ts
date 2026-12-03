@@ -175,7 +175,7 @@ export async function runEnded(id: number, message: string, timeoutMs = 60_000):
 
 export async function send(id: number, message: string): Promise<void> {
 	const sent = await call("POST", `/threads/${id}/messages`, { text: message });
-	if (sent.status !== 202) await fail(`send: ${sent.status}`);
+	if (sent.status !== 202) await fail(`send: ${sent.status} ${JSON.stringify(sent.json)}`);
 }
 
 // A Thread's event stream, as the page reads it; each event carries its SSE id. A reconnect sends the last one.

@@ -8,6 +8,7 @@ import {
 	defineDoc,
 	defineEntry,
 	defineExtension,
+	defineSignal,
 	defineTask,
 	defineTool,
 	type EntryId,
@@ -16,6 +17,7 @@ import {
 	InboxDoc,
 	section,
 	type SettledSubmissionRecord,
+	SubmissionSettled,
 	type TaskId,
 	type Tx,
 } from "@earendil-works/pi-durable";
@@ -23,12 +25,18 @@ import { obj, opt, str } from "@earendil-works/pi-schema";
 import type { Catalog } from "./models.ts";
 import { ThreadSandbox } from "./thread-sandbox.ts";
 
-// Persistent subagents, after Pi's examples 22 (a registry and an anchor) and 43 (a call that waits for the answer).
-// Each message to a subagent is work in the registry until its answer is taken: by the call that sent it; once the
-// owner's message ends that call's wait, by a reporter that sends it to the Thread or by a later call without a
-// message; after a stop, by `placeStopped`. `claims` names the call or reporter each answer went to, so each answer
-// reaches the Thread once.
-type Work = { requestId: string; message: string; waiter?: TaskId; reporter?: TaskId };
+// Persistent subagents, after Pi's examples 22 (a registry and an anchor) and 43 (a call that parks until the answer).
+// Each message to a subagent is work in the registry with a reporter, which its submission notifies when it settles.
+// The reporter wakes the call that waits for the answer, which takes it; once the owner's message ended that wait, the
+// reporter sends the answer to the Thread, unless a later call without a message waits for it again. After a stop,
+// `placeStopped` takes it. `claims` names the call or reporter each answer went to, so each answer reaches the Thread
+// once. Nothing waits in memory: calls and reporters park.
+type Work = { requestId: string; message: string; reporter: TaskId; waiter?: TaskId };
+// Wakes a parked call: under ANSWER once its answer settled, under OWNER once the owner sent a message.
+const Wake = defineSignal({ name: "dorf.subagent-wake", version: 1, schema: obj({}) });
+const ANSWER = "answer";
+const OWNER = "owner";
+const SETTLED = "settled";
 type Subagent = { conversationId: ConversationId; reported: EntryId[]; claims?: Record<string, TaskId>; work?: Work[] };
 // A subagent's answer in the Thread: the model reads its text, the page its author.
 type Report = { name: string; failed?: true };
@@ -101,51 +109,59 @@ function keep(agent: Subagent, taken: Taken, by: TaskId | undefined, requestId: 
 	agent.work = agent.work?.filter((w) => w.requestId !== requestId);
 }
 
-// Sends the Thread the answer to work the owner's message handed off, unless a call takes it. The request ID finds the
-// submission the call made. A reporter from before waiting calls has no `requestId` and may be in `report`.
-type ReporterInput = { name: string; conversationId: ConversationId; message: string; requestId?: string };
-type ReporterState = { phase: "deliver" } | { phase: "report"; report?: string; failed?: true };
+// Parks until its work's submission settles, then wakes the call waiting for the answer or, with none, sends the answer
+// to the Thread.
+type ReporterInput = { name: string; requestId: string };
 const reportEntry = (name: string, failed?: true) => {
 	const data: Report = { name };
 	if (failed) data.failed = failed;
 	return { kind: SubagentReport.kind, data };
 };
-const Reporter = defineTask<ReporterInput, ReporterState, null>({
+const Reporter = defineTask<ReporterInput, { phase: "park" } | { phase: "settled" }, null>({
 	name: REPORTER,
-	version: 1,
-	initial: () => ({ phase: "deliver" }),
+	version: 2,
+	initial: () => ({ phase: "park" }),
 	phases: {
-		deliver: async (reporter, runtime, taskContext) => {
-			const { name, conversationId, message } = reporter.input;
-			const requestId = reporter.input.requestId ?? `subagent:${reporter.id}`;
-			const subagent = (await runtime.conversation(conversationId, taskContext))!;
-			const settled = await (await subagent.submit({ type: "input", content: message, whenBusy: "steer", requestId }, taskContext)).wait(taskContext);
+		park: (_reporter, runtime, taskContext) =>
+			runtime.commit(() => ({ status: "sleeping", checkpoint: { phase: "settled" }, signals: [SubmissionSettled.key(SETTLED)] }), taskContext),
+		settled: async (reporter, runtime, taskContext) => {
+			const { name, requestId } = reporter.input;
+			const signal = await runtime.readSignal(SubmissionSettled, SETTLED, taskContext);
+			const settled = (signal?.kind === "value" ? signal.value : undefined) as SettledSubmissionRecord;
 			const thread = (await runtime.conversation(runtime.conversationId, taskContext))!;
 			await runtime.commit(async (tx) => {
 				const done = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 				const agent = (await tx.doc(Subagents, runtime.conversationId)).agents[name]!;
 				const work = agent.work?.find((w) => w.requestId === requestId);
-				// Taken already, or a call waits for it and takes it: the call's own commit decides, and a call whose wait the
-				// owner's message ends again starts another reporter. A stop ends both, and `placeStopped` takes it.
-				if ((reporter.input.requestId !== undefined && work === undefined) || (await live(tx, work?.waiter))) return done;
+				if (work === undefined) return done;
+				// The waiting call's own commit takes it; a stop ends that call, and `placeStopped` takes it.
+				if (await live(tx, work.waiter)) {
+					await tx.signal(work.waiter!, Wake, ANSWER, {});
+					return done;
+				}
+				// One answer to several messages goes to a call that waits for one of them.
+				if (await awaited(tx, agent, work, settled)) {
+					keep(agent, { text: "" }, undefined, requestId);
+					return done;
+				}
 				const taken = await take(tx, agent, name, settled, reporter.id);
 				const stopped = settled.status === "unanswered" && settled.reason === "aborted";
 				const shared = taken.entry === undefined && !taken.isError;
 				if (!stopped && !shared) {
 					const content = taken.isError ? `[subagent ${taken.text}]` : `[subagent ${name} answered] ${taken.text}`;
-					await thread.admit(tx, { type: "input", content, entry: reportEntry(name, taken.isError), whenBusy: "steer", requestId: `subagent-report:${reporter.id}` });
+					// Kept through a stop, as the owner cannot take another agent's message back: the next message places it.
+					await thread.admit(tx, {
+						type: "input",
+						content,
+						entry: reportEntry(name, taken.isError),
+						whenBusy: "steer",
+						onAbort: "keep",
+						requestId: `subagent-report:${reporter.id}`,
+					});
 				}
 				keep(agent, taken, reporter.id, requestId);
 				return done;
 			}, taskContext);
-		},
-		report: async (reporter, runtime, taskContext) => {
-			const { report, failed } = reporter.state.checkpoint;
-			if (report !== undefined) {
-				const thread = (await runtime.conversation(runtime.conversationId, taskContext))!;
-				await thread.submit({ type: "input", content: report, entry: reportEntry(reporter.input.name, failed), whenBusy: "steer", requestId: `subagent-report:${reporter.id}` }, taskContext);
-			}
-			await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), taskContext);
 		},
 	},
 	abort: (_reporter, runtime, taskContext) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), taskContext),
@@ -172,20 +188,26 @@ export async function placeStopped(thread: Conversation, context: Context): Prom
 	}, context);
 }
 
-// Resolves once the owner's own message waits in the Thread's inbox: a subagent's report is an entry of its own kind.
-async function ownerWrites(api: { conversationId: ConversationId; watchDoc: Harness["watchDoc"] }, context: Context): Promise<void> {
-	const inbox = (await api.watchDoc(InboxDoc, api.conversationId, context))!;
-	const wrote = () => inbox.value.items.some((item) => item.mode !== "write" && item.entry === undefined);
-	try {
-		await new Promise<void>((resolve, reject) => {
-			context.abortSignal?.addEventListener("abort", () => reject(context.abortSignal!.reason ?? new Error("aborted")), { once: true });
-			inbox.start(async () => void (wrote() && resolve()));
-			if (wrote()) resolve();
-		});
-	} finally {
-		await inbox.stop();
-	}
+// The owner's message ends every wait for a subagent, so it lands after this tool round. It runs in the commit after
+// the one that admits the message, as a commit reads no table after its first write and both read the task table. A
+// crash between the two leaves a call waiting for its answer, as before the owner wrote.
+export async function endWaits(tx: Tx, thread: ConversationId): Promise<void> {
+	for (const agent of Object.values((await tx.doc(Subagents, thread)).agents))
+		for (const { waiter } of agent.work ?? []) if (await live(tx, waiter)) await tx.signal(waiter!, Wake, OWNER, {});
 }
+// A message the owner sent before a call began to wait: a subagent's report is an entry of its own kind.
+const ownerQueued = async (tx: Tx, thread: ConversationId) =>
+	(await tx.doc(InboxDoc, thread)).items.some((item) => item.mode !== "write" && item.entry?.kind !== SubagentReport.kind);
+async function awaited(tx: Tx, agent: Subagent, work: Work, settled: SettledSubmissionRecord): Promise<boolean> {
+	if (settled.status !== "done" || settled.type !== "input") return false;
+	for (const other of agent.work ?? []) {
+		if (other === work || !(await live(tx, other.waiter))) continue;
+		const record = await tx.submissionByRequest(agent.conversationId, other.requestId);
+		if (record?.status === "done" && record.type === "input" && record.answer === settled.answer) return true;
+	}
+	return false;
+}
+const isSettled = (record: { status: string } | undefined): record is SettledSubmissionRecord => record?.status === "done" || record?.status === "unanswered";
 
 type Result = { output: { type: "text"; text: string }[]; isError?: boolean };
 const result = ({ text, isError }: { text: string; isError?: boolean }) => {
@@ -193,7 +215,7 @@ const result = ({ text, isError }: { text: string; isError?: boolean }) => {
 	if (isError) out.isError = isError;
 	return out;
 };
-type Target = { conversationId: ConversationId; requestId: string; message: string };
+type Target = { conversationId: ConversationId; requestId: string; message: string; reporter: TaskId };
 
 export function subagents(catalog: Catalog): Extension {
 	const tool = defineTool({
@@ -208,6 +230,7 @@ export function subagents(catalog: Catalog): Extension {
 		replay: "safe",
 		execute: async ({ name, message, model }, api, callContext) => {
 			let target = await api.memo<Target>("target", callContext);
+			if (api.wake !== undefined) return finish(target!);
 			if (target === undefined) {
 				const known = own((await api.snapshot(Subagents, api.conversationId, callContext))?.agents ?? {}, name);
 				if (known === undefined && message === undefined) return result({ text: `No subagent named ${name}. Send it a message to start it.`, isError: true });
@@ -225,51 +248,56 @@ export function subagents(catalog: Catalog): Extension {
 							instructions: `You are the subagent "${name}". Answer the main agent's requests.`,
 							...choice,
 						});
-						agent = state.agents[name] = { conversationId: child.id, reported: [] };
+						state.agents[name] = { conversationId: child.id, reported: [] };
+						// Read back, so later writes go through the document's own copy.
+						agent = state.agents[name]!;
 					}
 					const { conversationId } = agent;
 					agent.work ??= [];
 					const work = agent.work;
+					let next: Work | undefined;
 					if (message !== undefined) {
 						const requestId = `subagent:${api.taskId}`;
-						if (!work.some((w) => w.requestId === requestId)) work.push({ requestId, message, waiter: api.taskId });
-						return { conversationId, requestId, message };
+						next = work.find((w) => w.requestId === requestId);
+						if (next === undefined) {
+							const reporter = await tx.createTask(Reporter, { name, requestId }, { ownership: { kind: "conversation" }, background: true });
+							work.push((next = { requestId, message, reporter, waiter: api.taskId }));
+						}
+					} else {
+						// Work this call took before a restart, else the newest work no call waits for.
+						next = work.find((w) => w.waiter === api.taskId);
+						for (let i = work.length - 1; next === undefined && i >= 0; i--) if (!(await live(tx, work[i]!.waiter))) next = work[i];
+						if (next === undefined) return undefined;
+						next.waiter = api.taskId;
 					}
-					// Without a message: work this call took before a restart, else the newest work no call waits for.
-					let next = work.find((w) => w.waiter === api.taskId);
-					for (let i = work.length - 1; next === undefined && i >= 0; i--) if (!(await live(tx, work[i]!.waiter))) next = work[i];
-					if (next === undefined) return undefined;
-					next.waiter = api.taskId;
-					return { conversationId, requestId: next.requestId, message: next.message };
+					return { conversationId, requestId: next.requestId, message: next.message, reporter: next.reporter };
 				}, callContext);
 				if (found === undefined) return result({ text: `${name} has no work waiting for an answer.` });
 				// Kept, so a rerun waits for the same answer even after this call's last commit took it.
 				target = await api.memo("target", found, callContext);
 			}
-			const { conversationId, requestId } = target;
+			const { requestId, reporter } = target;
+			const subagent = (await api.conversation(target.conversationId, callContext))!;
+			await subagent.submit({ type: "input", content: target.message, whenBusy: "steer", requestId, notify: { taskId: reporter, key: SETTLED } }, callContext);
+			// Parks unless the owner wrote before this call began to wait, or the answer it takes over already came.
+			const now = await api.commit(async (tx) => (await ownerQueued(tx, api.conversationId)) || isSettled(await tx.submissionByRequest(target.conversationId, requestId)), callContext);
+			if (now) return finish(target);
+			return { kind: "sleep", signals: [Wake.key(ANSWER), Wake.key(OWNER)] };
 
-			const subagent = (await api.conversation(conversationId, callContext))!;
-			const submission = await subagent.submit({ type: "input", content: target.message, whenBusy: "steer", requestId }, callContext);
-			const woke = await Promise.race([submission.wait(callContext), ownerWrites(api, callContext)]);
-			const outcome = await api.commit(async (tx) => {
-				// An answer that came with the owner's message is still this call's: the reporter defers to a waiting call.
-				const record = woke ?? (await tx.submissionByRequest(conversationId, requestId));
-				const settled = record?.status === "done" || record?.status === "unanswered" ? (record as SettledSubmissionRecord) : undefined;
-				const agent = (await tx.doc(Subagents, api.conversationId)).agents[name]!;
-				if (settled === undefined) {
-					// Handed off to a reporter, which a later call without a message can take the work from.
-					const work = agent.work?.find((w) => w.requestId === requestId);
-					const reporter = (await live(tx, work?.reporter))
-						? work!.reporter
-						: await tx.createTask(Reporter, { name, conversationId, message: target.message, requestId }, { ownership: { kind: "conversation" }, background: true });
-					agent.work = [...(agent.work ?? []).filter((w) => w !== work), { requestId, message: target.message, reporter }];
-					return result({ text: `Stopped waiting because the owner sent a message. ${name} is still working; its answer will arrive as a message.` });
-				}
-				const taken = await take(tx, agent, name, settled, api.taskId);
-				keep(agent, taken, api.taskId, requestId);
-				return result(taken);
-			}, callContext);
-			return outcome;
+			// Woken by the answer or the owner's message: takes the answer if it came, else leaves the work to its reporter.
+			function finish({ conversationId, requestId }: Target) {
+				return api.commit(async (tx) => {
+					const settled = await tx.submissionByRequest(conversationId, requestId);
+					const agent = (await tx.doc(Subagents, api.conversationId)).agents[name]!;
+					if (!isSettled(settled)) {
+						agent.work = (agent.work ?? []).map((w) => (w.requestId === requestId ? { requestId, message: w.message, reporter: w.reporter } : w));
+						return result({ text: `Stopped waiting because the owner sent a message. ${name} is still working; its answer will arrive as a message.` });
+					}
+					const taken = await take(tx, agent, name, settled, api.taskId);
+					keep(agent, taken, api.taskId, requestId);
+					return result(taken);
+				}, callContext);
+			}
 		},
 	});
 	// The task definitions come with the extension, so reporters resume after a restart.
