@@ -17,9 +17,13 @@ Each slice is the smallest demoable step. A slice is done when its proof runs fr
 | S4.5 | Images in a message: paste, drop or attach them when starting a Thread, sending, or steering a run (owner asked) | `bun run --cwd apps/agent proof:images` with the faux model: a Thread starts from text and an image and the model sees it fitted to its limits; a message of only images carries no empty text; an image sent mid-run lands after the running tool call; `read` fits a wide image the same way and refuses one whose header claims more pixels than the bound, before decoding it; every image survives an agent restart; bad, corrupt, too many or too large images get a plain error and create no Thread | Built |
 | S4.6 | Quote replies: select text in a reply, add a comment, collect several, and send them with the next message (owner asked) | `bun run --cwd apps/agent proof:quotes` with the faux model: the model reads each quote, its comment, then the text, while the `dorf.quoted` entry keeps them apart for the page; quotes alone make a message; bad quotes get a 400; a quoted message sent mid-command shows its text and quote count while it waits, then lands | Built |
 | S4.7 | Repository snapshots: a new Thread on a repository starts from a saved Sandbox that already holds the clone with its `.agents/setup` run, as Amp's orbs do (owner asked) | `bun run --cwd apps/agent proof:repo-snapshots` with the faux model against the stand-ins: a second Thread starts from the snapshot and its setup installs nothing; a commit that makes catch-up slow builds a newer snapshot in the background, one that keeps it fast does not; an agent killed mid-build finishes it; a refused snapshot falls back to a plain Sandbox and starts a rebuild; a failed setup saves nothing. Then `deploy/proof.sh snapshots`: a tag holds files and processes; a fork borrows its tag, which the reaper spares until the fork's first sync pause | Built |
-| S5 | Execution nodes anywhere | The lab moves from kind to k3s meshed over Tailscale (Headscale for self-hosters); a machine on another network joins as a node, a Thread's Sandbox runs there, and its tool-call latency is measured against a local Sandbox | Planned after S4 |
+| S4.8 | Dorf is always there: it runs on a managed cluster, and the owner's machine becomes a lab (the owner turns the lab off, and Dorf with it) | On GKE Standard with one small system node and one worker pool of one worker, trimmed from Google's installer: `deploy/proof.sh substrate` and `deploy/proof.sh sandbox-lifecycle` pass, snapshots land in Cloud Storage, and the chat page answers over Tailscale while the lab is off | Planned |
+| S4.9 | Capacity follows real memory, with no size to pick | The worker pool books more than its memory and every Sandbox gets one generous limit. With the faux model: more Sandboxes stay awake at once than the limits would book; when real memory runs short the agent pauses the Sandbox idle the longest before any is killed; an idle Sandbox pauses when room is needed or after a long idle time, not after every run | Planned after S4.8 |
+| S4.10 | Workers follow load | A rule raises the pool's worker count when a resume finds no room and lowers it after an idle time, pausing that worker's Sandboxes sync first; the cluster adds and removes the machines. A burst of Threads gets a second worker and loses it again, and no Thread loses work | Deferred until one worker is regularly full |
+| S5 | Execution nodes anywhere | The lab moves from kind to k3s meshed over Tailscale (Headscale for self-hosters); a machine on another network joins as a node, a Thread's Sandbox runs there, and its tool-call latency is measured against a local Sandbox | Deferred until a machine outside the cluster's cloud is needed: a managed cluster takes only its own cloud's machines as nodes, so this means a Kubernetes we run ourselves |
 | S6 | GitHub triggers | A mention or failing check starts or continues a Thread | Deferred until dogfooding asks for it |
 | S7 | Agent off-site | The agent runs outside the cluster: the gate is exposed and the agent proves its identity from outside | Deferred until a host cannot join the cluster |
+| S8 | A machine Substrate cannot run, such as a Mac | It connects through the gate's contract, and a Thread that asks for it runs its tools there | Deferred until a task needs one |
 
 ## Carry-over
 
@@ -143,6 +147,29 @@ Facts learned in one slice that a later slice must respect.
   A seventh resume fails with `no worker has room for the actor`, and the agent makes room
   (`bun run --cwd apps/agent proof:make-room`). An async pause frees its booking before it
   returns, so the retry needs no wait.
+- Substrate has no `requests`: a Sandbox books its limits, and to change them it moves to a new
+  template and cold-boots. A worker's capacity is the limits its pool declares; it is advisory for
+  placement, and a pool that declares none is unconstrained (Substrate's API guide, Worker
+  Capacity and Sandbox Right-Sizing, v1.0.0). So capacity by real memory means a pool that books
+  more than it has, and make room must then react to memory running short, not only to bookings.
+  Measured on the lab (3 Dec 2026): an idle fresh Sandbox uses about 170 MB, and the whole platform
+  with no Sandbox awake uses 3.1 GB.
+- A pause is neither incremental nor free. With 1.2 GiB in use it writes about 1.1 GB of memory
+  pages uncompressed to the node's `/var/lib/ate/snapshots` and takes 2 to 5 core-seconds; pausing
+  again with nothing changed costs the same. The compressed upload (about 0.3 GB) follows after
+  atelet's `--snapshot-upload-delay` (5 minutes) and the local copy goes after
+  `--snapshot-detach-delay` (30 minutes), so a Sandbox resumed within 5 minutes never uploads. An
+  async pause frees the slot in 0.8 s and a resume to a finished command takes about 0.4 s
+  (measured on the lab, 3 Dec 2026). Substrate's node storage guide allows a dedicated disk at
+  that path. So pause when room is needed or after a long idle time.
+- In three days of lab use (88 conversations, 1,464 tool calls) tools ran 8.5% of Thread time and
+  the model 14.9%; half of the tool calls took under 0.2 s and at most 7 ran at once.
+- Substrate documents kind for development and GKE Standard for production. Read in research and
+  not checked on the lab: GKE needs Kubernetes 1.37 on every node pool; Autopilot, E2 and Arm
+  machines are not supported; workers should not run on Spot machines or auto-upgrade; a pool's
+  worker count can change while it runs but nothing in v1.0 changes it; Google's installer
+  defaults suit a team, not one owner (two system nodes, a 500 GiB database disk, managed
+  telemetry).
 - The chat page is reached through `tailscale serve --bg --https=443 http://127.0.0.1:8091` on the
   cluster's machine, in front of a systemd unit running `kubectl -n dorf-gate port-forward
   deploy/dorf-agent 8091:8091` with `Restart=always`: the forward exits whenever `up.sh` replaces the

@@ -53,6 +53,12 @@ harnesses. That code is frozen at the `v0.31.3` tag and is not maintained.
 - Neither Sandboxes nor the agent hold credentials. The broker adds the model credential and the
   GitHub token to the agent's few allowed requests, and the egress gateway adds the GitHub token
   to a Sandbox's requests to GitHub.
+- Dorf runs as a small control part that is always on and a pool of workers. The control part
+  holds the agent, the gate, the broker and Substrate's control plane; workers hold the awake
+  Sandboxes. More load means more workers and changes nothing else.
+- Compute is one pool. Worker pools differ in size and are matched by label, so a Thread never
+  names a machine. A Sandbox keeps its memory only within its own pool, because a memory snapshot
+  restores only on the same kind of CPU.
 
 ## Vocabulary
 
@@ -77,6 +83,8 @@ deployment files.
 - The agent sees a machine: tools reach a Sandbox only through pi-env. Where the agent runs is a
   deployment choice; it needs only HTTP and WebSocket to the gate.
 - The Sandbox image holds no credentials and knows nothing about Dorf.
+- Credentials have one owner, the keys service and the secrets it writes. Egress gateways enforce
+  them beside the Sandboxes; compute added later gets short-lived tokens, never a copy of its own.
 - Signals reach Threads only through the agent's Thread API, whatever carries them there.
 - Code moves into a shared package only when a second app imports it.
 
