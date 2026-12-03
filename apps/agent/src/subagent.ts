@@ -133,7 +133,7 @@ const Reporter = defineTask<ReporterInput, ReporterState, null>({
 				const shared = taken.entry === undefined && !taken.isError;
 				if (!stopped && !shared) {
 					const content = taken.isError ? `[subagent ${taken.text}]` : `[subagent ${name} answered] ${taken.text}`;
-					await thread.submit(tx, { type: "input", content, entry: reportEntry(name, taken.isError), whenBusy: "steer", requestId: `subagent-report:${reporter.id}` });
+					await thread.admit(tx, { type: "input", content, entry: reportEntry(name, taken.isError), whenBusy: "steer", requestId: `subagent-report:${reporter.id}` });
 				}
 				keep(agent, taken, reporter.id, requestId);
 				return done;
@@ -166,7 +166,7 @@ export async function placeStopped(thread: Conversation, context: Context): Prom
 		for (const { name, requestId, taken } of ended) {
 			if (taken.entry === undefined) continue;
 			const model = [{ role: "user" as const, content: `[subagent ${name} answered] ${taken.text}`, timestamp: Date.now() }];
-			await thread.submit(tx, { type: "write", entry: { ...reportEntry(name), model }, requestId: `subagent-stopped:${requestId}` });
+			await thread.admit(tx, { type: "write", entry: { ...reportEntry(name), model }, requestId: `subagent-stopped:${requestId}` });
 		}
 		for (const { agent, requestId, taken } of ended) keep(agent, taken, undefined, requestId);
 	}, context);

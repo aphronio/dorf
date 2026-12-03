@@ -72,7 +72,7 @@ export function threadStart(sandboxes: Sandboxes, snapshots: ReturnType<typeof r
 				}
 				const thread = (await runtime.conversation(id, context))!;
 				await runtime.commit(async (tx) => {
-					if (!failure) await thread.submit(tx, { type: "input", content, requestId: `start:${start.id}` });
+					if (!failure) await thread.admit(tx, { type: "input", content, requestId: `start:${start.id}` });
 					if (repo && caughtUp) await snapshots.refresh(tx, { repo, workspace }, caughtUp);
 					await mark(tx, id, (t) => {
 						delete t.starting;
