@@ -134,8 +134,9 @@ Facts learned in one slice that a later slice must respect.
 - Egress rules are allow-only host names, and the gateway resolves cluster names too, so an open
   policy reached the Kubernetes API by its cluster name. `deploy/egress-fence.yaml` limits the
   gateway to public addresses, DNS and the two Substrate services it calls; it needs a CNI that
-  enforces NetworkPolicy (kind's does). It cannot fence the gateway's own loopback, so keep the
-  `http` rule on port 80 (agent-substrate/substrate#2086, #1736).
+  enforces NetworkPolicy (kind's does). It cannot fence the gateway's own loopback; Substrate v1.0.1
+  refuses loopback, link-local and metadata addresses itself, but not private ranges, so the fence
+  stays (agent-substrate/substrate#2086, #3881, #1736).
 - A gVisor worker hosts as many Sandboxes as its memory limit books, less a 64 MiB reserve
   (Substrate's `cmd/ateworker-gvisor/memory.go`). The pool runs one worker of 12 CPU and 25 GiB,
   so its limits book six Sandboxes of 2 CPU and 4 GiB at once; Dorf's heaviest work (`bun run proof`, a page
