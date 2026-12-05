@@ -78,6 +78,15 @@ control_plane() {
 	step sandboxconfig setup "$src" deploy sandboxconfig --config "$config"
 }
 
+# A Postgres disk cannot change size in place, and install may have shrunk it and the CPU it asks for to fit a small
+# node, so the new release's manifest keeps what runs.
+keep_postgres() {
+	local storage cpu
+	storage=$(kubectl -n ate-system get statefulset postgres -o jsonpath='{.spec.volumeClaimTemplates[0].spec.resources.requests.storage}')
+	cpu=$(kubectl -n ate-system get statefulset postgres -o jsonpath='{.spec.template.spec.containers[?(@.name=="postgres")].resources.requests.cpu}')
+	sed -i "s/cpu: \"2\"\$/cpu: \"$cpu\"/; s/storage: 500Gi\$/storage: $storage/" "$1/manifests/ate-install/postgres/postgres.yaml"
+}
+
 upgrade() {
 	local old new=$SUBSTRATE_VERSION
 	old=$(installed)
@@ -86,6 +95,7 @@ upgrade() {
 	rm -rf "$WORK/old" "$WORK/new" && mkdir -p "$WORK"
 	cp "$(record)" "$WORK/old.yaml" && sed "s/^  tag: .*/  tag: $new/" "$WORK/old.yaml" >"$WORK/new.yaml"
 	checkout "$old" "$WORK/old" && checkout "$new" "$WORK/new"
+	keep_postgres "$WORK/new"
 	kubectl -n ate-system exec postgres-0 -c postgres -- pg_dumpall -U postgres >"$WORK/db-backup.sql"
 	step podcert setup "$WORK/new" deploy podcertificate-controller --config "$WORK/new.yaml"
 	step atelet setup "$WORK/new" deploy atelet --config "$WORK/new.yaml"
