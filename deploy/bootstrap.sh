@@ -4,7 +4,7 @@
 # a deployment that already runs it takes over what is there, and ends by deploying again.
 #   gcp  A GKE cluster with Agent Substrate in the project, and a Cloud Build trigger that from then on puts every
 #        commit on main whose CI passed live, with no one's click. Then it deploys main. Afterwards the names live in
-#        the trigger and the project (deploy/README.md), and deploy/.env can go.
+#        the trigger and the project (deploy/.env.example), and deploy/.env can go.
 #        Needs gcloud signed in as an owner of the project, kubectl, go, git, curl and openssl.
 #   vm   A kind cluster with Agent Substrate on this machine, then this checkout. Run it again to deploy a newer one.
 #        The names stay in deploy/.env. Needs docker, kind, kubectl, go, node, bun, git and curl.
@@ -134,7 +134,7 @@ deployer() {
 	# the deploy account administers that bucket alone.
 	gcloud storage buckets add-iam-policy-binding "gs://$PROJECT-alchemy-state" --member="serviceAccount:$DEPLOY" --role=roles/storage.admin >/dev/null
 	secret cloudflare-api-token "$CLOUDFLARE_API_TOKEN"
-	[ -z "${GITHUB_TOKEN:-}" ] || secret github-token "$GITHUB_TOKEN"
+	secret github-token "$GITHUB_TOKEN"
 	kubectl create clusterrolebinding dorf-deploy --clusterrole=cluster-admin --user="$DEPLOY" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
 
@@ -166,13 +166,10 @@ trigger() {
 	key=$(gcloud services api-keys get-key-string dorf-deploy --location=global --project="$PROJECT" --format='value(keyString)')
 	url="https://cloudbuild.googleapis.com/v1/projects/$PROJECT/locations/$BUILD_REGION/triggers/dorf:webhook?key=$key&secret=$hook&trigger=dorf&projectId=$PROJECT"
 
-	# The repository's webhook, when deploy/.env holds a GitHub token that may make it. Without one, add it by hand
-	# (deploy/README.md), or run this again to deploy.
-	if [ -n "${GITHUB_TOKEN:-}" ]; then
-		github() { curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' "$@"; }
-		grep -q "triggers/dorf:webhook?key=$key" <<<"$(github "https://api.github.com/repos/$REPO/hooks")" ||
-			github "https://api.github.com/repos/$REPO/hooks" -d "{\"name\":\"web\",\"events\":[\"workflow_run\"],\"config\":{\"content_type\":\"json\",\"url\":\"$url\"}}" >/dev/null
-	fi
+	# The repository's webhook, which calls the trigger when a CI run finishes.
+	github() { curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' "$@"; }
+	grep -q "triggers/dorf:webhook?key=$key" <<<"$(github "https://api.github.com/repos/$REPO/hooks")" ||
+		github "https://api.github.com/repos/$REPO/hooks" -d "{\"name\":\"web\",\"events\":[\"workflow_run\"],\"config\":{\"content_type\":\"json\",\"url\":\"$url\"}}" >/dev/null
 
 	step "deploy main"
 	local sha before build state
@@ -194,7 +191,7 @@ trigger() {
 }
 
 gcp() {
-	: "${PROJECT:?}" "${ZONE:?}"
+	: "${PROJECT:?}" "${ZONE:?}" "${GITHUB_TOKEN:?}"
 	REGION=${ZONE%-*}
 	# Cloud Build runs builds for new projects only in some regions, so the trigger's region is not the cluster's.
 	BUILD_REGION=${BUILD_REGION:-us-central1}

@@ -2,7 +2,7 @@
 # What the Cloud Build trigger runs for a commit on main whose CI passed (deploy/build.yaml): put it live, or put the
 # last commit back, and set the commit's `deploy` status on GitHub to pass or fail. Everything this prints goes to the
 # project's Cloud Logging, which only the project's members read.
-# The trigger gives the deployment's names (deploy/README.md); the registry and the cluster's zone come from the project.
+# The trigger gives the deployment's names (deploy/.env.example); the registry and the cluster's zone come from the project.
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."

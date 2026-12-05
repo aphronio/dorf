@@ -182,7 +182,7 @@ Facts learned in one slice that a later slice must respect.
   trigger is a webhook trigger because one through Google's GitHub app writes the project's ID on every commit's
   check. Builds finish out of order: `follow.sh` skips a commit older than the live one, and puts the last commit
   back when a deploy fails. `deploy/bootstrap.sh` makes a whole deployment from a clone and a file of names, on
-  Google Cloud or on one machine with kind; each name then has one home ([deploy/README.md](../deploy/README.md)).
+  Google Cloud or on one machine with kind; each name then has one home ([deploy/.env.example](../deploy/.env.example)).
   Alchemy 2.0.0-beta.88 cannot make the GKE cluster Substrate needs (no Workload Identity or beta API settings), so
   gcloud makes the Google side. Not yet run on the cluster.
 - The owner connects GitHub under Settings, Source control, through Dorf's GitHub App and
