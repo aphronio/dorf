@@ -31,7 +31,7 @@ const TYPES = new Map([
 const MAX_BODY = 1 << 20;
 // A message may carry images: their base64 within prepareImages' total, before it shrinks them.
 const MAX_MESSAGE_BODY = 16 << 20;
-// Identity comes from the network, not a cookie, so a framing site would act as the owner. A reply is text from a
+// Identity rides on every request the browser sends (the tailnet, or Access's cookie), so a framing site would act as the owner. A reply is text from a
 // model that reads the internet, so the page loads no image from another origin: an image URL would carry data out.
 // A blob: URL names bytes the page already holds, such as an image the owner is about to send, so it carries nothing out.
 // A reply's views run in sandboxed frames, and frame-src keeps a frame from loading a page from another origin.
@@ -98,10 +98,11 @@ function quotes(value: JsonValue | undefined): Quote[] {
 // Text alone stays a string, as before images; with images, Pi's content blocks, the text first.
 const input = (text: string, images: ImageContent[]): UserInput => (images.length ? [...(text ? [{ type: "text" as const, text }] : []), ...images] : text);
 
-// Only `tailscale serve` reaches the agent's loopback, and it sets the caller's tailnet login. A
-// change must be JSON, so a browser sends another site's request only after a preflight we never answer.
-function refused(req: http.IncomingMessage, owner: string): Reply | undefined {
-	if (req.headers["tailscale-user-login"] !== owner) return [403, { error: "not the owner" }];
+// Only the front (`tailscale serve`, or cloudflared that checked Cloudflare Access's login) reaches the agent's loopback,
+// and it sets the caller's login in `ownerHeader`. A change must be JSON, so a browser sends another site's request
+// only after a preflight we never answer.
+function refused(req: http.IncomingMessage, owner: string, ownerHeader: string): Reply | undefined {
+	if (req.headers[ownerHeader] !== owner) return [403, { error: "not the owner" }];
 	if (req.method === "GET") return undefined;
 	if (!req.headers["content-type"]?.startsWith("application/json")) return [415, { error: "JSON only" }];
 	const site = req.headers["sec-fetch-site"];
@@ -204,13 +205,13 @@ async function follow<E extends object>(start: (after: EntryId | undefined, emit
 	return true;
 }
 
-export function serve(threads: Threads, catalog: Catalog, github: GitHub | undefined, keys: Keys | undefined, images: ImageProcessor, owner: string, port: number): http.Server {
+export function serve(threads: Threads, catalog: Catalog, github: GitHub | undefined, keys: Keys | undefined, images: ImageProcessor, owner: string, ownerHeader: string, port: number): http.Server {
 	return http
 		.createServer(async (req, res) => {
 			const send = ([status, body]: Reply) =>
 				res.writeHead(status, { ...HEADERS, "content-type": "application/json" }).end(status === 204 ? undefined : JSON.stringify(body));
 			try {
-				const denied = refused(req, owner);
+				const denied = refused(req, owner, ownerHeader);
 				if (denied) return send(denied);
 				const path = new URL(req.url ?? "/", "http://x").pathname;
 				if (req.method === "GET" && !API.has(path.split("/")[1])) return (await asset(path, res)) || send([404, { error: "not found" }]);

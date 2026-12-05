@@ -1,0 +1,51 @@
+# The chat page for an install with no machine of the owner's on: a Cloudflare Tunnel behind Cloudflare Access, in
+# place of the lab's `tailscale serve` and its port-forward unit. Nothing listens: cloudflared dials out, and it lets
+# through only requests whose Access login it verified. The tunnel is managed in Cloudflare, so its hostname and its
+# check of the Access app live there; the cluster holds only the tunnel's token, in Secret dorf-front/cloudflared (key
+# `token`). Deploy the agent with DORF_OWNER_HEADER=cf-access-authenticated-user-email and DORF_OWNER set to the one
+# email the Access app allows. The front holds no Thread code; its only right in the cluster is to port-forward to
+# the agent's loopback.
+apiVersion: v1
+kind: Namespace
+metadata: {name: dorf-front}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: front, namespace: dorf-front}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: front, namespace: dorf-gate}
+rules:
+- {apiGroups: [apps], resources: [deployments], resourceNames: [dorf-agent], verbs: [get]}
+- {apiGroups: [""], resources: [pods], verbs: [get, list]}
+- {apiGroups: [""], resources: [pods/portforward], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: front, namespace: dorf-gate}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: front}
+subjects: [{kind: ServiceAccount, name: front, namespace: dorf-front}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: front, namespace: dorf-front}
+spec:
+  selector: {matchLabels: {app: front}}
+  template:
+    metadata: {labels: {app: front}}
+    spec:
+      serviceAccountName: front
+      containers:
+      - name: cloudflared
+        image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+        args: [tunnel, --no-autoupdate, --metrics, 127.0.0.1:2000, run]
+        env:
+        - name: TUNNEL_TOKEN
+          valueFrom: {secretKeyRef: {name: cloudflared, key: token}}
+        resources: {requests: {cpu: 20m, memory: 64Mi}}
+      # The forward exits whenever up.sh replaces the agent's pod; the kubelet starts it again.
+      - name: forward
+        image: registry.k8s.io/kubectl:v1.37.1@sha256:b7cab618e281b1ee7484e7b706a96e2135fbb6e072c2a573a7dab4e87d7f2385
+        args: [-n, dorf-gate, port-forward, deploy/dorf-agent, "8091:8091"]
+        resources: {requests: {cpu: 10m, memory: 32Mi}}

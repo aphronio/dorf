@@ -63,7 +63,8 @@ grep -q 'ns/dorf-gate/sa/dorf-gate' <<<"$(kubectl -n ate-system get deploy atene
 	{ echo "atenet-router does not allow dorf-gate; install Substrate with deploy/substrate.sh" >&2; exit 1; }
 # Atespace dorf's Substrate rights belong to the gate alone; the agent's token is only good for the gate.
 GATE_SA=user:system:serviceaccount:dorf-gate:dorf-gate
-if ! policy=$(ate get access-policy -a dorf -o json 2>/dev/null); then
+# kubectl ate exits 0 with nothing on stdout when the Atespace has no policy yet.
+if ! policy=$(ate get access-policy -a dorf -o json 2>/dev/null) || [ -z "$policy" ]; then
 	json "_=>JSON.stringify({metadata:{name:'default'},bindings:[{role:'editor',members:['$GATE_SA']}]})" <<<'{}' | ate create access-policy -a dorf -f - >/dev/null
 elif [ "$(json 'p=>p.bindings.map(b=>b.role+":"+b.members.join(",")).join(" ")' <<<"$policy")" != "editor:$GATE_SA" ]; then
 	json "p=>JSON.stringify({metadata:{name:'default',uid:p.metadata.uid,version:p.metadata.version},bindings:[{role:'editor',members:['$GATE_SA']}]})" <<<"$policy" | ate update access-policy -a dorf -f - >/dev/null
@@ -105,7 +106,9 @@ echo "keys ready: deployment dorf-broker/keys"
 AGENT=$REGISTRY/dorf-agent:$(find apps/agent/{Dockerfile,Dockerfile.dockerignore,package.json,bun.lock,src} apps/web -path apps/web/node_modules -prune -o -path apps/web/.next -prune -o -path apps/web/out -prune -o -type f -print0 | sort -z | xargs -0 cat | sha256sum | cut -c1-12)
 docker build -q -f apps/agent/Dockerfile -t "$AGENT" apps >/dev/null
 AGENT=$(pushed "$AGENT")
-AGENT_IMAGE=$AGENT DORF_MODEL=${DORF_MODEL:-claude-plan/opus} DORF_OWNER=${DORF_OWNER:?set DORF_OWNER to the Tailscale login allowed to use Dorf} \
-	envsubst '$AGENT_IMAGE $DORF_MODEL $DORF_OWNER' <deploy/agent.yaml | kubectl apply -f - >/dev/null
+# DORF_OWNER_HEADER: cf-access-authenticated-user-email when deploy/front.yaml runs cloudflared instead of Tailscale.
+AGENT_IMAGE=$AGENT DORF_MODEL=${DORF_MODEL:-claude-plan/opus} DORF_OWNER=${DORF_OWNER:?set DORF_OWNER to the login allowed to use Dorf} \
+	DORF_OWNER_HEADER=${DORF_OWNER_HEADER:-tailscale-user-login} \
+	envsubst '$AGENT_IMAGE $DORF_MODEL $DORF_OWNER $DORF_OWNER_HEADER' <deploy/agent.yaml | kubectl apply -f - >/dev/null
 kubectl -n dorf-gate rollout status deploy/dorf-agent --timeout=5m >/dev/null
 echo "agent ready: deployment dorf-gate/dorf-agent"

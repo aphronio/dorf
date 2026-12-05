@@ -32,7 +32,9 @@ const MODEL = process.env.DORF_MODEL ?? "faux";
 // A Thread that took longer to catch up from its repository's snapshot has a newer one built.
 const SLOW_CATCH_UP_MS = Number(process.env.DORF_SLOW_CATCH_UP_MS ?? 10_000);
 const OWNER = process.env.DORF_OWNER;
-if (!OWNER) throw new Error("set DORF_OWNER to the Tailscale login allowed to use this agent");
+if (!OWNER) throw new Error("set DORF_OWNER to the login allowed to use this agent");
+// The header the front sets to the caller's login: Tailscale's, or Cloudflare Access's verified email.
+const OWNER_HEADER = (process.env.DORF_OWNER_HEADER ?? "tailscale-user-login").toLowerCase();
 const CLAUDE = process.env.DORF_CLAUDE_BIN ?? bundledClaude();
 const github = process.env.DORF_BROKER ? new GitHub(process.env.DORF_BROKER) : undefined;
 
@@ -96,5 +98,5 @@ const threads = new Threads(
 start.holders = () => threads.holders();
 await threads.open();
 drain(sandboxes);
-serve(threads, catalog, github, keys, images, OWNER, PORT);
+serve(threads, catalog, github, keys, images, OWNER, OWNER_HEADER, PORT);
 console.log(`dorf agent on 127.0.0.1:${PORT}, model ${model.provider}/${model.modelId}`);

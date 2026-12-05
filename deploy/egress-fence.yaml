@@ -1,5 +1,6 @@
 # The egress gateway resolves cluster names too, so keep it to public addresses. Needs a CNI that
-# enforces NetworkPolicy; add the cluster's ranges if its pods, services or nodes use public ones.
+# enforces NetworkPolicy; add the cluster's ranges if its pods, services or nodes use public ones. GKE gives
+# Services 34.118.224.0/20 by default, and its NodeLocal DNSCache answers DNS from pods labeled node-local-dns.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -12,7 +13,7 @@ spec:
   egress:
   - to:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-      podSelector: {matchLabels: {k8s-app: kube-dns}}
+      podSelector: {matchExpressions: [{key: k8s-app, operator: In, values: [kube-dns, node-local-dns]}]}
     ports:
     - {protocol: UDP, port: 53}
     - {protocol: TCP, port: 53}
@@ -22,4 +23,4 @@ spec:
   - to:
     - ipBlock:
         cidr: 0.0.0.0/0
-        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8, 34.118.224.0/20]

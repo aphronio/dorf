@@ -43,7 +43,7 @@ healthy() {
 	local _
 	for _ in $(seq 12); do
 		kubectl -n dorf-gate exec deploy/dorf-agent -- node -e '
-			const h = { "tailscale-user-login": process.env.DORF_OWNER }
+			const h = { [process.env.DORF_OWNER_HEADER ?? "tailscale-user-login"]: process.env.DORF_OWNER }
 			Promise.all(["/", "/threads"].map((p) => fetch(`http://127.0.0.1:${process.env.DORF_PORT ?? 8091}${p}`, { headers: h })))
 				.then((rs) => process.exit(rs.every((r) => r.ok) ? 0 : 1), () => process.exit(1))' 2>/dev/null && return 0
 		sleep 5

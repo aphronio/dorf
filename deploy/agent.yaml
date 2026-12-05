@@ -26,6 +26,7 @@ spec:
         env:
         - {name: DORF_MODEL, value: "${DORF_MODEL}"}
         - {name: DORF_OWNER, value: "${DORF_OWNER}"}
+        - {name: DORF_OWNER_HEADER, value: "${DORF_OWNER_HEADER}"}
         - {name: DORF_GATE, value: http://dorf-gate}
         - {name: DORF_TOKEN_FILE, value: /run/dorf/token/token}
         - {name: DORF_DATA, value: /data}
@@ -52,7 +53,7 @@ spec:
   podSelector: {matchLabels: {app: dorf-agent}}
   policyTypes: [Egress]
   egress:
-  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchExpressions: [{key: k8s-app, operator: In, values: [kube-dns, node-local-dns]}]}}]
     ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
   - to: [{podSelector: {matchLabels: {app: dorf-gate}}}]
     ports: [{port: 8080}]

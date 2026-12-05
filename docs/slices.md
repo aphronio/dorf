@@ -174,6 +174,11 @@ Facts learned in one slice that a later slice must respect.
   cluster's machine, in front of a systemd unit running `kubectl -n dorf-gate port-forward
   deploy/dorf-agent 8091:8091` with `Restart=always`: the forward exits whenever `up.sh` replaces the
   pod. `up.sh` needs `DORF_OWNER`, the one Tailscale login the agent serves.
+- On a managed cluster the chat page can sit behind Cloudflare Access instead, so no machine joins the owner's
+  tailnet: `deploy/front.yaml` runs cloudflared, which dials out and passes only requests whose Access login it
+  verified, beside a port-forward to the agent. The agent then reads the owner's email from
+  `cf-access-authenticated-user-email` (`DORF_OWNER_HEADER`). Access signs in with a cookie, so the Access app sets
+  it `SameSite=Strict` and `HttpOnly`.
 - The owner connects GitHub under Settings, Source control, through Dorf's GitHub App and
   GitHub's device flow: they approve a short code on github.com. The keys service keeps the
   refresh token in `dorf-broker/github-login`, refreshes the 8-hour user token an hour before it
