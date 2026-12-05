@@ -117,7 +117,7 @@ export function Server() {
                     {s.thread.title}
                   </button>
                 ) : (
-                  <span className="min-w-0 truncate text-muted-foreground">Not a Thread's (a repository snapshot build or a proof)</span>
+                  <span className="min-w-0 truncate text-muted-foreground">Not a Thread&apos;s (a repository snapshot build or a proof)</span>
                 )}
                 <span className="shrink-0 font-mono text-xs text-muted-foreground">{s.name}</span>
               </li>

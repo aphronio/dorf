@@ -5,10 +5,13 @@ import { DatabaseSync } from "node:sqlite";
 export type Machine = { name: string; type?: string; sandboxes: boolean; cpu: { used: number | null; total: number }; memory: { used: number | null; total: number } };
 export type Reading = { machines: Machine[]; sandboxes: { name: string; state: string }[] };
 // One point of a chart: each machine's CPU and memory in percent of what it has, and the Sandboxes awake at most.
+export type History = { from: number; to: number; step: number; points: Point[] };
 export type Point = { t: number; machines: Record<string, { cpu: number | null; memory: number | null }>; awake: number };
 
 const HOUR = 3_600_000;
-export const RANGES: Record<string, number> = { "24h": 24 * HOUR, "7d": 7 * 24 * HOUR };
+export const RANGES = { "24h": 24 * HOUR, "7d": 7 * 24 * HOUR };
+export type Range = keyof typeof RANGES;
+export const isRange = (r: string): r is Range => Object.hasOwn(RANGES, r);
 const KEEP_MS = RANGES["7d"];
 const POINTS = 288;
 
@@ -50,7 +53,7 @@ export class Usage {
 	}
 
 	// The range in up to POINTS buckets: machine use averaged, Sandboxes awake at their peak, so a short burst shows.
-	history(rangeMs: number, now = Date.now()): { from: number; to: number; step: number; points: Point[] } {
+	history(rangeMs: number, now = Date.now()): History {
 		const from = now - rangeMs;
 		const step = rangeMs / POINTS;
 		const rows = this.#db.prepare("SELECT t, data FROM sample WHERE t >= ? ORDER BY t").all(from) as { t: number; data: string }[];
@@ -63,8 +66,14 @@ export class Usage {
 			bucket.awake = Math.max(bucket.awake, data.a);
 			for (const [name, [cpu, memory]] of Object.entries(data.m)) {
 				const sum = bucket.sums.get(name) ?? [0, 0, 0, 0];
-				if (cpu !== null) (sum[0] += cpu), sum[1]++;
-				if (memory !== null) (sum[2] += memory), sum[3]++;
+				if (cpu !== null) {
+					sum[0] += cpu;
+					sum[1]++;
+				}
+				if (memory !== null) {
+					sum[2] += memory;
+					sum[3]++;
+				}
 				bucket.sums.set(name, sum);
 			}
 		}

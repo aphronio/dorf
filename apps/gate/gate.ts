@@ -153,10 +153,10 @@ async function leavingPods(): Promise<Set<string>> {
 }
 
 // A Kubernetes quantity in cores or bytes: "369m", "4", "1500n"; "3372Mi", "6536788Ki", "16G".
-const UNITS: Record<string, number> = { n: 1e-9, u: 1e-6, m: 1e-3, "": 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12, Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40 };
+const UNITS = new Map([["n", 1e-9], ["u", 1e-6], ["m", 1e-3], ["", 1], ["k", 1e3], ["K", 1e3], ["M", 1e6], ["G", 1e9], ["T", 1e12], ["Ki", 2 ** 10], ["Mi", 2 ** 20], ["Gi", 2 ** 30], ["Ti", 2 ** 40]]);
 function quantity(q: string): number {
 	const [, n, unit = ""] = q.match(/^([\d.]+)([a-zA-Z]*)$/) ?? [];
-	return Number(n) * (UNITS[unit] ?? Number.NaN);
+	return Number(n) * (UNITS.get(unit) ?? Number.NaN);
 }
 
 type Node = { metadata: { name: string; labels?: Record<string, string> }; status: { allocatable: { cpu: string; memory: string } } };

@@ -85,7 +85,10 @@ export function AreaChart({ times, from, to, gap, series, max, ticks, format, st
     const out: [number, number][][] = []
     let run: [number, number][] = []
     values.forEach((v, i) => {
-      if (v === null || (i && times[i] - times[i - 1] > gap)) run.length && out.push(run), (run = [])
+      if (v === null || (i && times[i] - times[i - 1] > gap)) {
+        if (run.length) out.push(run)
+        run = []
+      }
       if (v !== null) run.push([x(times[i]), y(v)])
     })
     if (run.length) out.push(run)

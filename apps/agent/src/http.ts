@@ -12,7 +12,7 @@ import { prepareImages } from "./images.ts";
 import type { Catalog } from "./models.ts";
 import { MAX_QUOTE_LENGTH, MAX_QUOTES, type Quote, Quoted, quotedText } from "./quotes.ts";
 import { Starting, type Stop, type Threads } from "./threads.ts";
-import { RANGES, type Usage } from "./usage.ts";
+import { isRange, RANGES, type Usage } from "./usage.ts";
 
 type Reply = [status: number, body: unknown];
 
@@ -112,14 +112,14 @@ function refused(req: http.IncomingMessage, owner: string, ownerHeader: string):
 
 // The Server page: the machines and Sandboxes now, each awake Sandbox's Thread, and the history over `range`.
 async function serverUsage(threads: Threads, usage: Usage, range: string): Promise<Reply> {
-	if (!(range in RANGES)) return [400, { error: `range must be one of ${Object.keys(RANGES).join(", ")}` }];
+	if (!isRange(range)) return [400, { error: `range must be one of ${Object.keys(RANGES).join(", ")}` }];
 	const now = await usage.now();
 	const owners = new Map<string, { id: number; title: string }>();
 	for (const t of await threads.list()) {
 		const name = await threads.sandbox(t.id);
 		if (name) owners.set(name, { id: t.id, title: t.title });
 	}
-	return [200, { ...now, sandboxes: now.sandboxes.map((s) => ({ ...s, thread: owners.get(s.name) })), history: usage.history(RANGES[range]!) }];
+	return [200, { ...now, sandboxes: now.sandboxes.map((s) => ({ ...s, thread: owners.get(s.name) })), history: usage.history(RANGES[range]) }];
 }
 
 async function route(threads: Threads, catalog: Catalog, github: GitHub | undefined, keys: Keys | undefined, images: ImageProcessor, usage: Usage, req: http.IncomingMessage): Promise<Reply> {
