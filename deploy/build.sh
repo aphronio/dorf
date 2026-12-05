@@ -32,7 +32,7 @@ status pending deploying
 # The image has gcloud, kubectl and git. Node and Bun come at the versions CI checks with.
 node=$(sed -n 's/.*node-version: //p' .github/workflows/ci.yml | head -1)
 bun=$(sed -n 's/.*bun-version: //p' .github/workflows/ci.yml | head -1)
-apt-get update -qq >/dev/null && apt-get install -qqy gettext-base >/dev/null
+apt-get update -qq >/dev/null && apt-get install -qqy gettext-base libatomic1 >/dev/null
 curl -fsSL "https://nodejs.org/dist/v$node/node-v$node-linux-x64.tar.gz" | tar -xz -C /usr/local --strip-components=1
 npm install -g --silent "bun@$bun"
 curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-$DOCKER.tgz" | tar -xz -C /usr/local/bin --strip-components=1 docker/docker

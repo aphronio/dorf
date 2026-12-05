@@ -150,17 +150,16 @@ trigger() {
 	gcloud beta services identity create --service=cloudbuild.googleapis.com --project="$PROJECT" >/dev/null 2>&1 || true
 	until exists gcloud secrets add-iam-policy-binding deploy-webhook --project="$PROJECT" --role=roles/secretmanager.secretAccessor \
 		--member="serviceAccount:service-$NUMBER@gcp-sa-cloudbuild.iam.gserviceaccount.com"; do sleep 5; done
-	if exists gcloud builds triggers describe dorf --region="$BUILD_REGION" --project="$PROJECT"; then
-		gcloud builds triggers update webhook dorf --region="$BUILD_REGION" --project="$PROJECT" --inline-config=deploy/build.yaml \
-			--update-substitutions="$names,$event" >/dev/null
-	else
-		gcloud builds triggers create webhook --name=dorf --region="$BUILD_REGION" --project="$PROJECT" --inline-config=deploy/build.yaml \
-			--secret="projects/$PROJECT/secrets/deploy-webhook/versions/1" --service-account="projects/$PROJECT/serviceAccounts/$DEPLOY" \
-			--subscription-filter='_ACTION == "completed" && _WORKFLOW == "CI" && _EVENT == "push" && _BRANCH == "main" && _CONCLUSION == "success"' \
-			--substitutions="$names,$event" >/dev/null
-	fi
+	# Cloud Build refuses every masked update of a webhook trigger (INVALID_ARGUMENT), which is all `triggers update`
+	# sends, so a trigger is made again. Its URL names it, so the repository's webhook keeps working.
+	! exists gcloud builds triggers describe dorf --region="$BUILD_REGION" --project="$PROJECT" ||
+		gcloud builds triggers delete dorf --region="$BUILD_REGION" --project="$PROJECT" --quiet >/dev/null
+	gcloud builds triggers create webhook --name=dorf --region="$BUILD_REGION" --project="$PROJECT" --inline-config=deploy/build.yaml \
+		--secret="projects/$PROJECT/secrets/deploy-webhook/versions/1" --service-account="projects/$PROJECT/serviceAccounts/$DEPLOY" \
+		--subscription-filter='_ACTION == "completed" && _WORKFLOW == "CI" && _EVENT == "push" && _BRANCH == "main" && _CONCLUSION == "success"' \
+		--substitutions="$names,$event" >/dev/null
 	exists gcloud services api-keys describe dorf-deploy --location=global --project="$PROJECT" ||
-		gcloud services api-keys create --key-id=dorf-deploy --display-name="Dorf deploy webhook" --api-target=service=cloudbuild.googleapis.com --project="$PROJECT" >/dev/null
+		gcloud services api-keys create --key-id=dorf-deploy --display-name="Dorf deploy webhook" --api-target=service=cloudbuild.googleapis.com --project="$PROJECT" >/dev/null 2>&1
 	key=$(gcloud services api-keys get-key-string dorf-deploy --location=global --project="$PROJECT" --format='value(keyString)')
 	url="https://cloudbuild.googleapis.com/v1/projects/$PROJECT/locations/$BUILD_REGION/triggers/dorf:webhook?key=$key&secret=$hook&trigger=dorf&projectId=$PROJECT"
 
@@ -177,8 +176,13 @@ trigger() {
 	latest() { gcloud builds list --region="$BUILD_REGION" --project="$PROJECT" --sort-by=~createTime --limit=1 --format='value(id)'; }
 	sha=$(git ls-remote "https://github.com/$REPO" refs/heads/main | cut -f1)
 	before=$(latest)
-	curl -fsS -o /dev/null -H 'content-type: application/json' "$url" \
-		-d "{\"action\":\"completed\",\"workflow_run\":{\"name\":\"CI\",\"event\":\"push\",\"head_branch\":\"main\",\"conclusion\":\"success\",\"head_sha\":\"$sha\"}}"
+	# A new API key takes a minute or two before Google accepts it.
+	for i in $(seq 30); do
+		curl -fsS -o /dev/null -H 'content-type: application/json' "$url" \
+			-d "{\"action\":\"completed\",\"workflow_run\":{\"name\":\"CI\",\"event\":\"push\",\"head_branch\":\"main\",\"conclusion\":\"success\",\"head_sha\":\"$sha\"}}" 2>/dev/null && break
+		[ "$i" = 30 ] && { echo "the trigger's URL refused the deploy for 5 minutes" >&2; exit 1; }
+		sleep 10
+	done
 	until build=$(latest) && [ -n "$build" ] && [ "$build" != "$before" ]; do sleep 5; done
 	echo "build $build; its log: gcloud builds log $build --region=$BUILD_REGION --project=$PROJECT"
 	until state=$(gcloud builds describe "$build" --region="$BUILD_REGION" --project="$PROJECT" --format='value(status)') && [[ $state != QUEUED && $state != WORKING ]]; do sleep 20; done
