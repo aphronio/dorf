@@ -130,6 +130,9 @@ deployer() {
 	gcloud artifacts repositories add-iam-policy-binding dorf --location="$REGION" --project="$PROJECT" \
 		--member="serviceAccount:$DEPLOY" --role=roles/artifactregistry.writer >/dev/null
 	bucket "$PROJECT-alchemy-state" "serviceAccount:$DEPLOY"
+	# Alchemy keeps its state bucket versioned and private, and grants the project's owners and editors its objects, so
+	# the deploy account administers that bucket alone.
+	gcloud storage buckets add-iam-policy-binding "gs://$PROJECT-alchemy-state" --member="serviceAccount:$DEPLOY" --role=roles/storage.admin >/dev/null
 	secret cloudflare-api-token "$CLOUDFLARE_API_TOKEN"
 	[ -z "${GITHUB_TOKEN:-}" ] || secret github-token "$GITHUB_TOKEN"
 	kubectl create clusterrolebinding dorf-deploy --clusterrole=cluster-admin --user="$DEPLOY" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
