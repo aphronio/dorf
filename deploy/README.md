@@ -99,5 +99,12 @@ signed in to the project (`gcloud container clusters get-credentials dorf`), wit
 ```text
 deploy/substrate.sh upgrade                  # reads the install's record from ConfigMap ate-system/ate-setup-record
 deploy/substrate.sh rollback                 # only if the upgrade failed partway
-gcloud builds retry <build> --region=us-central1   # the commit's failed build, which now deploys it
+```
+
+Then run the commit's failed build again (`gcloud builds list --region=us-central1` names it). gcloud has no command for
+this, so call the API:
+
+```text
+curl -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+  https://cloudbuild.googleapis.com/v1/projects/<PROJECT>/locations/us-central1/builds/<build>:retry
 ```
