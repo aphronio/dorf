@@ -11,7 +11,7 @@
     "check:lint": "oxlint apps images"
   },
   "devDependencies": {
-    "@oxlint/plugins": "1.90.0",
-    "oxlint": "1.90.0"
+    "@oxlint/plugins": "1.96.0",
+    "oxlint": "1.96.0"
   }
 }

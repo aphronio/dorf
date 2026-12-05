@@ -103,7 +103,7 @@ Facts learned in one slice that a later slice must respect.
   skips a Thread while one of its subagents works. Deleting a Thread aborts with
   `background: true`, which stops its subagents. A subagent runs on the Thread's model and thinking
   level unless its first call names another model.
-  Pi 1.7.0's example 22 still returns `content` from the tool, but tools must return `output`.
+  Pi 1.8.0's example 22 still returns `content` from the tool, but tools must return `output`.
 - Known limits of jobs: `read`, `write` and `edit` calls in flight during a drain or router roll
   still fail once. A call cut off by more agent restarts than Pi's `restartLimit` (5) ends while
   its job runs on. A timeout restarts its clock after an agent restart. Output that is not UTF-8
