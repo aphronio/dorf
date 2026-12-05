@@ -139,13 +139,53 @@ async function newestTemplate(): Promise<string> {
 	return newest.metadata.name;
 }
 
+async function kube<T>(path: string): Promise<T> {
+	const res = await fetch(`https://kubernetes.default.svc${path}`, { headers: { authorization: `Bearer ${readFileSync(`${KUBE}/token`, "utf8")}` } });
+	if (!res.ok) throw new HttpError(502, `${path}: ${res.status}`);
+	return (await res.json()) as T;
+}
+
+type PoolPod = { metadata: { name: string; deletionTimestamp?: string }; spec: { nodeName?: string } };
+const poolPods = () => kube<{ items: PoolPod[] }>(`/api/v1/namespaces/${POOL_NAMESPACE}/pods?labelSelector=ate.dev/worker-pool`).then((r) => r.items);
+
 async function leavingPods(): Promise<Set<string>> {
-	const res = await fetch(`https://kubernetes.default.svc/api/v1/namespaces/${POOL_NAMESPACE}/pods?labelSelector=ate.dev/worker-pool`, {
-		headers: { authorization: `Bearer ${readFileSync(`${KUBE}/token`, "utf8")}` },
-	});
-	if (!res.ok) throw new HttpError(502, `pods: ${res.status}`);
-	const { items } = (await res.json()) as { items: { metadata: { name: string; deletionTimestamp?: string } }[] };
-	return new Set(items.filter((p) => p.metadata.deletionTimestamp).map((p) => p.metadata.name));
+	return new Set((await poolPods()).filter((p) => p.metadata.deletionTimestamp).map((p) => p.metadata.name));
+}
+
+// A Kubernetes quantity in cores or bytes: "369m", "4", "1500n"; "3372Mi", "6536788Ki", "16G".
+const UNITS: Record<string, number> = { n: 1e-9, u: 1e-6, m: 1e-3, "": 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12, Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40 };
+function quantity(q: string): number {
+	const [, n, unit = ""] = q.match(/^([\d.]+)([a-zA-Z]*)$/) ?? [];
+	return Number(n) * (UNITS[unit] ?? Number.NaN);
+}
+
+type Node = { metadata: { name: string; labels?: Record<string, string> }; status: { allocatable: { cpu: string; memory: string } } };
+type NodeMetrics = { metadata: { name: string }; usage: { cpu: string; memory: string } };
+
+// What each machine uses now, from the cluster's metrics server, and every Sandbox's state. A machine runs Sandboxes
+// when a pool worker is on it. A cluster without a metrics server, as kind, reports sizes and no use.
+async function usage() {
+	const [nodes, metrics, pods, actors] = await Promise.all([
+		kube<{ items: Node[] }>("/api/v1/nodes"),
+		kube<{ items: NodeMetrics[] }>("/apis/metrics.k8s.io/v1beta1/nodes").catch(() => ({ items: [] })),
+		poolPods(),
+		listAll("ListActors", (r) => r.actors),
+	]);
+	const used = new Map(metrics.items.map((m) => [m.metadata.name, m.usage]));
+	const workers = new Set(pods.map((p) => p.spec.nodeName));
+	return {
+		machines: nodes.items.map((n) => {
+			const now = used.get(n.metadata.name);
+			return {
+				name: n.metadata.name,
+				type: n.metadata.labels?.["node.kubernetes.io/instance-type"],
+				sandboxes: workers.has(n.metadata.name),
+				cpu: { used: now ? quantity(now.cpu) : null, total: quantity(n.status.allocatable.cpu) },
+				memory: { used: now ? quantity(now.memory) : null, total: quantity(n.status.allocatable.memory) },
+			};
+		}),
+		sandboxes: actors.map((a) => ({ name: a.metadata.name, state: sandboxState(a.status.state) })),
+	};
 }
 
 // A snapshot is borrowed while a Sandbox made from it has not yet saved its own: that Sandbox's newest finished
@@ -173,6 +213,7 @@ async function route(req: http.IncomingMessage): Promise<[number, unknown]> {
 		const leaving = await leavingPods();
 		return [200, actors.filter((a) => a.status.state === "ACTOR_STATE_RUNNING" && leaving.has(a.status.workerAssignment?.workerPod ?? "")).map((a) => a.metadata.name)];
 	}
+	if (root === "usage" && req.method === "GET" && name === undefined) return [200, await usage()];
 	const from = new URL(req.url ?? "/", "http://x").searchParams.get("from");
 	if (from !== null && !NAME.test(from)) return [400, { error: "from must name a Sandbox or snapshot" }];
 	if (root === "snapshots" && req.method === "GET" && name === undefined) return [200, await snapshots()];

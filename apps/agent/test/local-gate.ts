@@ -8,6 +8,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { availableParallelism, freemem, hostname, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
 import { localDaemon } from "@earendil-works/pi-env";
 import { WebSocketServer } from "ws";
@@ -55,6 +56,12 @@ export async function localGate(slots: number, folders: string): Promise<string>
 		const [, root, name, action] = url.pathname.split("/");
 		const from = url.searchParams.get("from");
 		if (root === "draining" && req.method === "GET") return [200, []];
+		// This machine stands for the cluster's one machine.
+		if (root === "usage" && req.method === "GET") {
+			const cpus = availableParallelism();
+			const machine = { name: hostname(), type: "this machine", sandboxes: true, cpu: { used: Math.min(loadavg()[0]!, cpus), total: cpus }, memory: { used: totalmem() - freemem(), total: totalmem() } };
+			return [200, { machines: [machine], sandboxes: [...sandboxes].map(([n, s]) => ({ name: n, state: s.state })) }];
+		}
 		if (root === "snapshots") return snapshot(req.method, name, from);
 		if (root !== "sandboxes" || !/^[a-z0-9-]+$/.test(name ?? "")) return [400, { error: "no such route" }];
 		const sandbox = sandboxes.get(name);

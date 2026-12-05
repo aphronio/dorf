@@ -26,6 +26,21 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: dorf-gate}
 subjects:
 - {kind: ServiceAccount, name: dorf-gate, namespace: dorf-gate}
 ---
+# The Server page: what each machine has and uses now.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: dorf-gate-usage}
+rules:
+- {apiGroups: [""], resources: [nodes], verbs: [list]}
+- {apiGroups: [metrics.k8s.io], resources: [nodes], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: dorf-gate-usage}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: dorf-gate-usage}
+subjects:
+- {kind: ServiceAccount, name: dorf-gate, namespace: dorf-gate}
+---
 # The gate checks that a caller's token is the agent's.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

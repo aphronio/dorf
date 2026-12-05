@@ -56,6 +56,8 @@ harnesses. That code is frozen at the `v0.31.3` tag and is not maintained.
 - Dorf runs as a small control part that is always on and a pool of workers. The control part
   holds the agent, the gate, the broker and Substrate's control plane; workers hold the awake
   Sandboxes. More load means more workers and changes nothing else.
+- The page has a Server view beside Settings: each machine's CPU and memory now and over the last day or week,
+  and which Sandboxes are awake. The gate reads the cluster's metrics; the agent keeps a week of minute readings.
 - Compute is one pool. Worker pools differ in size and are matched by label, so a Thread never
   names a machine. A Sandbox keeps its memory only within its own pool, because a memory snapshot
   restores only on the same kind of CPU.
@@ -100,7 +102,6 @@ deployment files.
 | Code mode | A measured need |
 | The microVM class and restricted egress | Running code from people we do not trust, such as pull requests from forks |
 | Silently replacing a deleted Sandbox | Never. Tools fail with "Sandbox not found" |
-| A dashboard | Daily use asks for more than a minimal chat page |
 | A `.agents/resume` hook that a Thread's Sandbox runs after starting from its repository's snapshot | A repository needs a process running in every Thread. Until then setup must leave none, since the snapshot's memory restores it into every Thread |
 | Provider adapters, sessions, profiles, the Provider Gateway, durable message custody | Never as before. These served the 0.31 control plane |
 

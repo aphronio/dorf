@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
+import type { Reading } from "./usage.ts";
 
 // Longer than the gate's own deadline, so the gate's error arrives first.
 const GATE_TIMEOUT_MS = 6 * 60_000;
@@ -102,6 +103,11 @@ export class Sandboxes {
 
 	async state(name: string): Promise<string> {
 		return (await this.#call(name, "GET", `/sandboxes/${name}`)).state;
+	}
+
+	// What each machine has and uses now, and every Sandbox's state, for the Server page.
+	usage(): Promise<Reading> {
+		return this.#call("", "GET", "/usage");
 	}
 
 	evicted(): Promise<string[]> {

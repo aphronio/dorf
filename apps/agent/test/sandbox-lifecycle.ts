@@ -9,6 +9,11 @@ const first = await runEnded(id, prompt);
 if (!first[0]?.output.includes("started")) await fail(`first tool call: ${JSON.stringify(first)}`);
 log("1. thread created, its tool call ran in its sandbox", `thread ${id}, sandbox ${sandbox}`);
 
+const usage = (await call("GET", "/usage")).json;
+const mine = usage.sandboxes.find((s: { name: string }) => s.name === sandbox);
+if (mine?.state !== "running" || mine.thread?.id !== id || !usage.machines[0]?.memory.total) await fail(`usage: ${JSON.stringify(usage)}`);
+log("   the Server page shows its Sandbox awake, under its Thread", `${usage.machines.length} machine, ${usage.history.points.length} point of history`);
+
 const ranAt = Date.now();
 await until("pause", async () => (await sandboxes.state(sandbox)) === "paused", IDLE_MS + 60_000);
 log("2. sandbox paused", `${((Date.now() - ranAt) / 1000).toFixed(1)}s after the run (idle window ${IDLE_MS / 1000}s)`);

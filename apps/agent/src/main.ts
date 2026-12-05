@@ -23,6 +23,7 @@ import { SandboxJobs } from "./jobs.ts";
 import { repoSnapshots } from "./repo-snapshots.ts";
 import { threadStart } from "./thread-start.ts";
 import { sandboxEnv, Threads } from "./threads.ts";
+import { Usage } from "./usage.ts";
 
 const DATA = process.env.DORF_DATA ?? "data";
 const PORT = Number(process.env.DORF_PORT ?? 8091);
@@ -98,5 +99,7 @@ const threads = new Threads(
 start.holders = () => threads.holders();
 await threads.open();
 drain(sandboxes);
-serve(threads, catalog, github, keys, images, OWNER, OWNER_HEADER, PORT);
+const usage = new Usage(`${DATA}/usage.sqlite`, () => sandboxes.usage());
+usage.start();
+serve(threads, catalog, github, keys, images, usage, OWNER, OWNER_HEADER, PORT);
 console.log(`dorf agent on 127.0.0.1:${PORT}, model ${model.provider}/${model.modelId}`);

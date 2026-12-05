@@ -12,12 +12,13 @@ import { prepareImages } from "./images.ts";
 import type { Catalog } from "./models.ts";
 import { MAX_QUOTE_LENGTH, MAX_QUOTES, type Quote, Quoted, quotedText } from "./quotes.ts";
 import { Starting, type Stop, type Threads } from "./threads.ts";
+import { RANGES, type Usage } from "./usage.ts";
 
 type Reply = [status: number, body: unknown];
 
 // The page's static export, copied in by the image build (apps/web).
 const WEB = fileURLToPath(new URL("../web/", import.meta.url));
-const API = new Set(["threads", "repos", "models", "claude", "github"]);
+const API = new Set(["threads", "repos", "models", "claude", "github", "usage"]);
 const TYPES = new Map([
 	[".html", "text/html; charset=utf-8"],
 	[".txt", "text/plain; charset=utf-8"],
@@ -109,8 +110,22 @@ function refused(req: http.IncomingMessage, owner: string, ownerHeader: string):
 	if (site && site !== "same-origin" && site !== "none") return [403, { error: "cross-site request" }];
 }
 
-async function route(threads: Threads, catalog: Catalog, github: GitHub | undefined, keys: Keys | undefined, images: ImageProcessor, req: http.IncomingMessage): Promise<Reply> {
-	const [, root, rawId, sub] = new URL(req.url ?? "/", "http://x").pathname.split("/");
+// The Server page: the machines and Sandboxes now, each awake Sandbox's Thread, and the history over `range`.
+async function serverUsage(threads: Threads, usage: Usage, range: string): Promise<Reply> {
+	if (!(range in RANGES)) return [400, { error: `range must be one of ${Object.keys(RANGES).join(", ")}` }];
+	const now = await usage.now();
+	const owners = new Map<string, { id: number; title: string }>();
+	for (const t of await threads.list()) {
+		const name = await threads.sandbox(t.id);
+		if (name) owners.set(name, { id: t.id, title: t.title });
+	}
+	return [200, { ...now, sandboxes: now.sandboxes.map((s) => ({ ...s, thread: owners.get(s.name) })), history: usage.history(RANGES[range]!) }];
+}
+
+async function route(threads: Threads, catalog: Catalog, github: GitHub | undefined, keys: Keys | undefined, images: ImageProcessor, usage: Usage, req: http.IncomingMessage): Promise<Reply> {
+	const url = new URL(req.url ?? "/", "http://x");
+	const [, root, rawId, sub] = url.pathname.split("/");
+	if (root === "usage" && req.method === "GET" && !rawId) return serverUsage(threads, usage, url.searchParams.get("range") ?? "24h");
 	if (root === "repos" && req.method === "GET" && !rawId) return [200, github ? await github.repos() : []];
 	if (root === "models" && req.method === "GET" && !rawId) return [200, catalog.list()];
 	if ((root === "claude" || root === "github") && !keys) return [404, { error: "This deployment has no keys service." }];
@@ -205,7 +220,7 @@ async function follow<E extends object>(start: (after: EntryId | undefined, emit
 	return true;
 }
 
-export function serve(threads: Threads, catalog: Catalog, github: GitHub | undefined, keys: Keys | undefined, images: ImageProcessor, owner: string, ownerHeader: string, port: number): http.Server {
+export function serve(threads: Threads, catalog: Catalog, github: GitHub | undefined, keys: Keys | undefined, images: ImageProcessor, usage: Usage, owner: string, ownerHeader: string, port: number): http.Server {
 	return http
 		.createServer(async (req, res) => {
 			const send = ([status, body]: Reply) =>
@@ -226,7 +241,7 @@ export function serve(threads: Threads, catalog: Catalog, github: GitHub | undef
 					if (!Number.isSafeInteger(before) || before < 1) return send([400, { error: "before must be an entry id" }]);
 					return send((await threads.earlier(id, name, before as EntryId).then((page) => page && ([200, page] as Reply))) ?? missing);
 				}
-				send(await route(threads, catalog, github, keys, images, req));
+				send(await route(threads, catalog, github, keys, images, usage, req));
 			} catch (e) {
 				send([e instanceof BadRequest ? e.status : e instanceof Starting ? 409 : e instanceof RangeError ? 400 : 500, { error: (e as Error).message }]);
 			}

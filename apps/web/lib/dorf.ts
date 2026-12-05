@@ -37,6 +37,14 @@ export type ModelRef = { provider: string; modelId: string }
 export type ThreadAgent = { model?: ModelRef; thinkingLevel: string }
 export type Subagent = { name: string; model?: ModelRef; working: boolean }
 
+// The Server page: each machine now, every Sandbox and its Thread, and the history of the chosen range.
+export type Machine = { name: string; type?: string; sandboxes: boolean; cpu: { used: number | null; total: number }; memory: { used: number | null; total: number } }
+export type UsagePoint = { t: number; machines: Record<string, { cpu: number | null; memory: number | null }>; awake: number }
+export type Usage = {
+  machines: Machine[]
+  sandboxes: { name: string; state: string; thread?: { id: number; title: string } }[]
+  history: { from: number; to: number; step: number; points: UsagePoint[] }
+}
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue | undefined }
 export type Block =
   | { type: "text"; text: string }
@@ -211,7 +219,7 @@ export function openThread(id: number | undefined): void {
   window.location.hash = id === undefined ? "" : String(id)
 }
 
-// What the page shows: "" for a new Thread, a Thread's id, or "settings".
+// What the page shows: "" for a new Thread, a Thread's id, "settings" or "server".
 export function useHash(): string {
   const [hash, setHash] = useState("")
   useEffect(() => {
