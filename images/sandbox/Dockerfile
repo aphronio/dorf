@@ -1,10 +1,10 @@
 # Debian's gh (2.46) fails on `gh issue view` since GitHub retired classic Projects, so take GitHub's own build.
-FROM node:26-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS gh
-ADD --checksum=sha256:4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d \
-    https://github.com/cli/cli/releases/download/v2.103.3/gh_2.103.3_linux_amd64.tar.gz /gh.tgz
-RUN tar -xzf /gh.tgz --strip-components=2 -C /usr/local/bin gh_2.103.3_linux_amd64/bin/gh
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS gh
+ADD --checksum=sha256:1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d \
+    https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_amd64.tar.gz /gh.tgz
+RUN tar -xzf /gh.tgz --strip-components=2 -C /usr/local/bin gh_2.106.1_linux_amd64/bin/gh
 
-FROM node:26-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates chromium curl git python3 tini \
  && rm -rf /var/lib/apt/lists/* && mkdir /workspace
 # Root in a Sandbox lacks setuid and DAC override, so apt must not hand its dirs to _apt.
@@ -18,13 +18,13 @@ RUN git config --system credential.https://github.com.helper \
 COPY --from=pienv pi-env /usr/local/bin/pi-env
 COPY --from=gh /usr/local/bin/gh /usr/local/bin/gh
 # Browser Harness drives the headless Chromium over CDP; its skill sits where a Thread's skills section finds it.
-RUN --mount=from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490,source=/uv,target=/usr/local/bin/uv \
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af,source=/uv,target=/usr/local/bin/uv \
     UV_PYTHON_DOWNLOADS=never uv venv -q --python /usr/bin/python3 /opt/browser-harness \
- && VIRTUAL_ENV=/opt/browser-harness uv pip install -q --no-cache browser-harness==0.1.13 \
+ && VIRTUAL_ENV=/opt/browser-harness uv pip install -q --no-cache browser-harness==0.1.15 \
  && mkdir -p /.agents/skills/browser-harness \
  && /opt/browser-harness/bin/browser-harness skill > /.agents/skills/browser-harness/SKILL.md
 COPY browser-harness /usr/local/bin/browser-harness
-COPY --from=oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 /usr/local/bin/bun /usr/local/bin/bun
 COPY package.json bun.lock /init/
 RUN cd /init && bun install --frozen-lockfile --ignore-scripts --production
 COPY init.mts /init/init.mts
