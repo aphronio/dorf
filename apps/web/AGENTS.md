@@ -16,3 +16,11 @@ https://github.com/mickadesign/fluid-functionalism/tree/main/skills/fluid-functi
 section of `references/craft.md` the component's docs link to. Dorf's own parts are in
 `components/dorf`, `lib/dorf.ts` and `app/page.tsx`. `bun run build` writes the static export the
 agent serves. `node apps/agent/test/page.ts`, from the repository root, runs the page on seeded Threads and prints its URL.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
