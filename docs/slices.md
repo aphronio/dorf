@@ -170,15 +170,21 @@ Facts learned in one slice that a later slice must respect.
   worker count can change while it runs but nothing in v1.0 changes it; Google's installer
   defaults suit a team, not one owner (two system nodes, a 500 GiB database disk, managed
   telemetry).
-- The chat page is reached through `tailscale serve --bg --https=443 http://127.0.0.1:8091` on the
-  cluster's machine, in front of a systemd unit running `kubectl -n dorf-gate port-forward
-  deploy/dorf-agent 8091:8091` with `Restart=always`: the forward exits whenever `up.sh` replaces the
-  pod. `up.sh` needs `DORF_OWNER`, the one Tailscale login the agent serves.
-- On a managed cluster the chat page can sit behind Cloudflare Access instead, so no machine joins the owner's
-  tailnet: `deploy/front.yaml` runs cloudflared, which dials out and passes only requests whose Access login it
-  verified, beside a port-forward to the agent. The agent then reads the owner's email from
-  `cf-access-authenticated-user-email` (`DORF_OWNER_HEADER`). Access signs in with a cookie, so the Access app sets
-  it `SameSite=Strict` and `HttpOnly`.
+- The chat page sits behind Cloudflare Access, so no machine of the owner's has to be on: `deploy/front.yaml` runs
+  cloudflared, which dials out and passes only requests whose Access login it verified, beside a port-forward to the
+  agent; the forward exits whenever `up.sh` replaces the pod, and the kubelet starts it again. The agent reads the
+  owner's email from `cf-access-authenticated-user-email` (`DORF_OWNER_HEADER`). Access signs in with a cookie, so
+  the Access app sets it `SameSite=Strict` and `HttpOnly`. `deploy/alchemy.run.ts` declares the tunnel, its rule,
+  the DNS record and the Access app; every deploy puts back what drifted.
+- Each commit on main goes live once its CI passes, from a build in the owner's cloud project, not from CI: a public
+  log cannot hold a deployment's names, and masking them is a patch. GitHub's webhook for a finished CI run starts a
+  Cloud Build trigger, which builds only for a passed push to main and runs `deploy/build.sh` from that commit. The
+  trigger is a webhook trigger because one through Google's GitHub app writes the project's ID on every commit's
+  check. Builds finish out of order: `follow.sh` skips a commit older than the live one, and puts the last commit
+  back when a deploy fails. `deploy/bootstrap.sh` makes a whole deployment from a clone and a file of names, on
+  Google Cloud or on one machine with kind; each name then has one home ([deploy/README.md](../deploy/README.md)).
+  Alchemy 2.0.0-beta.88 cannot make the GKE cluster Substrate needs (no Workload Identity or beta API settings), so
+  gcloud makes the Google side. Not yet run on the cluster.
 - The owner connects GitHub under Settings, Source control, through Dorf's GitHub App and
   GitHub's device flow: they approve a short code on github.com. The keys service keeps the
   refresh token in `dorf-broker/github-login`, refreshes the 8-hour user token an hour before it

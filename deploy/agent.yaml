@@ -5,8 +5,8 @@ spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: 10Gi}}
 ---
-# No Service: the API listens on the pod's loopback, so only a port-forward behind `tailscale serve`
-# reaches it, and the Tailscale login header can be trusted.
+# No Service: the API listens on the pod's loopback, so only the front's port-forward (deploy/front.yaml)
+# reaches it, and the login header the front sets can be trusted.
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: dorf-agent, namespace: dorf-gate}

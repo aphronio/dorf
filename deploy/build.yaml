@@ -1,0 +1,29 @@
+# The build of the Cloud Build trigger deploy/bootstrap.sh makes. GitHub calls the trigger when CI finishes; its filter
+# lets through only a passed run for a push to main. The trigger holds the deployment's names as substitutions. All this
+# does is fetch that commit and run deploy/build.sh from it, so how Dorf deploys changes with a commit, like the rest.
+# A change to this file itself takes effect when deploy/bootstrap.sh gcp runs again.
+steps:
+- name: gcr.io/google.com/cloudsdktool/google-cloud-cli:593.0.0-debian_component_based
+  entrypoint: bash
+  # $$ leaves the variable to bash, so a value from the webhook is never part of the command.
+  args:
+  - -c
+  - git clone -q "https://github.com/$$REPO" . && git checkout -q --detach "$$SHA" && git merge-base --is-ancestor "$$SHA" origin/main && exec deploy/build.sh
+  env:
+  - PROJECT_ID=$PROJECT_ID
+  - BUILD_ID=$BUILD_ID
+  - LOCATION=$LOCATION
+  - REPO=$_REPO
+  - SHA=$_SHA
+  - DORF_HOST=$_DORF_HOST
+  - DORF_OWNER=$_DORF_OWNER
+  - CLOUDFLARE_ACCOUNT_ID=$_CLOUDFLARE_ACCOUNT_ID
+  - CLOUDFLARE_TEAM=$_CLOUDFLARE_TEAM
+# up.sh waits up to 70 minutes for the worker pool to roll.
+timeout: 7200s
+options:
+  # The log goes to the project's Cloud Logging and nowhere public.
+  logging: CLOUD_LOGGING_ONLY
+  # Docker Engine 29; the default until March 2027 is 20.10, whose BuildKit cannot build the Sandbox image.
+  workerRelease: regular
+  substitutionOption: ALLOW_LOOSE

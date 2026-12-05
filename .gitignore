@@ -16,3 +16,6 @@ node_modules/
 *.pem
 *.p12
 *.pfx
+
+# Alchemy state of a single-machine deployment
+.alchemy/

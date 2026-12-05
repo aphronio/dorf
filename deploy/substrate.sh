@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# deploy/substrate.sh install [version] | upgrade | rollback | worker-image   (KIND=1: create a kind cluster first)
+# deploy/substrate.sh install [version] | upgrade | rollback | worker-image
+# install: KIND=1 creates a kind cluster first; PROJECT and ZONE fit the install to the GKE cluster of deploy/bootstrap.sh.
 # Keep the agent running throughout: it drains Sandboxes off workers as they roll.
 set -euo pipefail
 shopt -s inherit_errexit
@@ -32,10 +33,21 @@ worker_image() {
 }
 
 install() {
-	local version=${1:-$SUBSTRATE_VERSION} src=$WORK/install
+	local version=${1:-$SUBSTRATE_VERSION} src=$WORK/install gke=()
 	rm -rf "$src" && mkdir -p "$WORK" && checkout "$version" "$src"
-	[ -z "$ATE_INSTALL_KIND" ] || step kind bash -c "cd $src && hack/create-kind-cluster.sh"
-	step ate-system setup "$src" deploy ate-system --image-repo "$REPO" --image-tag "$version" \
+	# deploy/pool.yaml puts workers on machines labelled dorf-role=worker; on kind every node is one.
+	[ -z "$ATE_INSTALL_KIND" ] || step kind bash -c "cd $src && hack/create-kind-cluster.sh && kubectl label nodes --all dorf-role=worker --overwrite >/dev/null"
+	# PROJECT and ZONE: the GKE cluster deploy/bootstrap.sh gcp makes, with one small system node.
+	if [ -n "${PROJECT:-}" ]; then
+		# Postgres asks for 2 CPUs and a 500Gi disk, more than the system node has.
+		sed -i 's/cpu: "2"$/cpu: 250m/; s/storage: 500Gi$/storage: 10Gi/' "$src/manifests/ate-install/postgres/postgres.yaml"
+		# Substrate ships a PodMonitoring, whose type exists only with Google's managed Prometheus, which the cluster leaves off.
+		kubectl apply --server-side -f https://raw.githubusercontent.com/GoogleCloudPlatform/prometheus-engine/v0.15.3/manifests/setup.yaml >/dev/null
+		export PROJECT_ID=$PROJECT CLUSTER_NAME=dorf CLUSTER_LOCATION=${ZONE:?} BUCKET_NAME=$PROJECT-snapshots \
+			SNAPSHOT_LOCATION=gs://$PROJECT-snapshots/ SNAPSHOT_TRANSFER_GSA_NAME=ate-snapshot-transfer
+		gke=(--sandbox-classes=gvisor)
+	fi
+	step ate-system setup "$src" deploy ate-system --image-repo "$REPO" --image-tag "$version" "${gke[@]}" \
 		--credential-provider='{"name":"k8s.io"}' \
 		--ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/atenet-client,spiffe://cluster.local/ns/dorf-gate/sa/dorf-gate
 	(cd "$src" && go install ./cmd/kubectl-ate)

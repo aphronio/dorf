@@ -69,11 +69,21 @@ if ! policy=$(ate get access-policy -a dorf -o json 2>/dev/null) || [ -z "$polic
 elif [ "$(json 'p=>p.bindings.map(b=>b.role+":"+b.members.join(",")).join(" ")' <<<"$policy")" != "editor:$GATE_SA" ]; then
 	json "p=>JSON.stringify({metadata:{name:'default',uid:p.metadata.uid,version:p.metadata.version},bindings:[{role:'editor',members:['$GATE_SA']}]})" <<<"$policy" | ate update access-policy -a dorf -f - >/dev/null
 fi
-# Pods run images by digest, so a push to the registry's tag never changes what runs.
-pushed() { docker push -q "$1" >/dev/null && echo "${1%:*}@$(docker inspect --format '{{index .RepoDigests 0}}' "$1" | cut -d@ -f2)"; }
-GATE=$REGISTRY/dorf-gate:$( (echo "$SUBSTRATE_VERSION"; cat apps/gate/{Dockerfile,package.json,bun.lock,ateapi.ts,gate.ts}) | sha256sum | cut -c1-12)
-docker build -q --build-arg SUBSTRATE_VERSION="$SUBSTRATE_VERSION" -t "$GATE" apps/gate >/dev/null
-GATE=$(pushed "$GATE")
+# Pods run images by digest, so a push to the registry's tag never changes what runs. A tag the registry holds is not
+# built again: a deploy from a machine with no build cache would get another digest and restart a part that did not
+# change. image <tag> <docker build arguments> prints the image by digest.
+image() {
+	local digest
+	digest=$(docker buildx imagetools inspect "$1" 2>/dev/null | awk '/^Digest:/{print $2}') || true
+	if [ -z "$digest" ]; then
+		docker build -q -t "$@" >/dev/null
+		docker push -q "$1" >/dev/null
+		digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$1" | cut -d@ -f2)
+	fi
+	echo "${1%:*}@$digest"
+}
+GATE=$(image "$REGISTRY/dorf-gate:$( (echo "$SUBSTRATE_VERSION"; cat apps/gate/{Dockerfile,package.json,bun.lock,ateapi.ts,gate.ts}) | sha256sum | cut -c1-12)" \
+	--build-arg SUBSTRATE_VERSION="$SUBSTRATE_VERSION" apps/gate)
 # The keys service writes GitHub's token once the owner connects. Until then the Secret holds a placeholder, which git
 # never sends for a public repository.
 kubectl -n dorf-secrets get secret github >/dev/null 2>&1 ||
@@ -95,17 +105,15 @@ BROKER_CONFIG=$(sha256sum deploy/broker.yaml | cut -c1-12) envsubst '$BROKER_CON
 kubectl -n dorf-broker rollout status deploy/broker --timeout=5m >/dev/null
 echo "broker ready: service dorf-broker/broker"
 
-KEYS=$REGISTRY/dorf-keys:$(cat apps/keys/{Dockerfile,package.json,bun.lock} apps/keys/*.ts | sha256sum | cut -c1-12)
-docker build -q -t "$KEYS" apps/keys >/dev/null
+KEYS=$(image "$REGISTRY/dorf-keys:$(cat apps/keys/{Dockerfile,package.json,bun.lock} apps/keys/*.ts | sha256sum | cut -c1-12)" apps/keys)
 # DORF_GITHUB_CLIENT and DORF_GITHUB_APP name a deployment's own GitHub App instead of Dorf's.
-KEYS_IMAGE=$(pushed "$KEYS") DORF_GITHUB_CLIENT=${DORF_GITHUB_CLIENT:-} DORF_GITHUB_APP=${DORF_GITHUB_APP:-} \
+KEYS_IMAGE=$KEYS DORF_GITHUB_CLIENT=${DORF_GITHUB_CLIENT:-} DORF_GITHUB_APP=${DORF_GITHUB_APP:-} \
 	envsubst '$KEYS_IMAGE $DORF_GITHUB_CLIENT $DORF_GITHUB_APP' <deploy/keys.yaml | kubectl apply -f - >/dev/null
 kubectl -n dorf-broker rollout status deploy/keys --timeout=5m >/dev/null
 echo "keys ready: deployment dorf-broker/keys"
 
-AGENT=$REGISTRY/dorf-agent:$(find apps/agent/{Dockerfile,Dockerfile.dockerignore,package.json,bun.lock,src} apps/web -path apps/web/node_modules -prune -o -path apps/web/.next -prune -o -path apps/web/out -prune -o -type f -print0 | sort -z | xargs -0 cat | sha256sum | cut -c1-12)
-docker build -q -f apps/agent/Dockerfile -t "$AGENT" apps >/dev/null
-AGENT=$(pushed "$AGENT")
+AGENT=$(image "$REGISTRY/dorf-agent:$(find apps/agent/{Dockerfile,Dockerfile.dockerignore,package.json,bun.lock,src} apps/web -path apps/web/node_modules -prune -o -path apps/web/.next -prune -o -path apps/web/out -prune -o -type f -print0 | sort -z | xargs -0 cat | sha256sum | cut -c1-12)" \
+	-f apps/agent/Dockerfile apps)
 # DORF_OWNER_HEADER: cf-access-authenticated-user-email when deploy/front.yaml runs cloudflared instead of Tailscale.
 AGENT_IMAGE=$AGENT DORF_MODEL=${DORF_MODEL:-claude-plan/opus} DORF_OWNER=${DORF_OWNER:?set DORF_OWNER to the login allowed to use Dorf} \
 	DORF_OWNER_HEADER=${DORF_OWNER_HEADER:-tailscale-user-login} \

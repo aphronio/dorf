@@ -46,13 +46,13 @@ the cluster. Run `bun run check` and `bun run proof` as you work.
 ## Ship
 
 - Commit with the Sandbox's git identity, in Conventional Commits whose subject states the impact.
-- When the change touches only `apps/agent`, `apps/web`, `docs` or `.agents/skills`, adds no `bunfig.toml` or
-  `.npmrc`, and check and proof pass, push to `main` and follow its CI run with `gh run watch`. `deploy/follow.sh`
-  holds every other unsigned change, and every commit after it, until the owner signs. If CI fails, fix it forward
-  at once. Main deploys on its own a minute or two after CI passes; the newest of
-  `gh api repos/{owner}/{repo}/deployments` and its statuses say whether your commit is live, held or
-  rolled back.
-- Push any other change to a branch and say which Substrate proof it needs: the gate, the Sandbox image, `deploy/`, CI and this file wait for the owner until staging exists.
+- When check and proof pass, push to `main` and follow its CI run with `gh run watch`. When CI passes, a build in the
+  owner's cloud project puts the commit live, with no one's click, and sets the commit's `deploy` status:
+  `gh api repos/{owner}/{repo}/commits/<sha>/status -q '.statuses[] | select(.context == "deploy") | .state'`.
+  When a deploy fails, the last commit goes back and the status says `failure`. If CI or the deploy fails, fix it
+  forward at once. [deploy/README.md](deploy/README.md) says how a deployment is made and where its names live.
+- `bun run proof` cannot prove a change to the gate, the Sandbox image or `deploy/`. Say which Substrate proof it
+  needs.
 - Reply with the `show-me` skill: the smallest picture that proves the change, sized to it, with as
   little text as it needs. Write commit messages with the `prose` skill.
 - When something about Dorf got in your way, or you found a problem you did not fix, file it with
@@ -65,6 +65,9 @@ verification data. Keep private application or customer names, repository and is
 conversation or task details, operational identifiers, deployment addresses, and cleanup records
 out of tracked files and commit messages. Store deployment-specific evidence in the owning private
 repository or untracked local receipts; describe the reusable behavior here in generic terms.
+
+CI's logs are public too, so CI only touches public things: it holds no secret and no name of a deployment. The
+deploy runs in the owner's cloud project, where its log is private, and tells GitHub pass or fail and nothing else.
 
 Before committing, review the staged diff for confidential information. Before pushing, review all
 unpublished commits, including earlier versions of changed files. Removing private details from the

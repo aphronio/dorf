@@ -1,10 +1,9 @@
-# The chat page for an install with no machine of the owner's on: a Cloudflare Tunnel behind Cloudflare Access, in
-# place of the lab's `tailscale serve` and its port-forward unit. Nothing listens: cloudflared dials out, and it lets
-# through only requests whose Access login it verified. The tunnel is managed in Cloudflare, so its hostname and its
-# check of the Access app live there; the cluster holds only the tunnel's token, in Secret dorf-front/cloudflared (key
-# `token`). Deploy the agent with DORF_OWNER_HEADER=cf-access-authenticated-user-email and DORF_OWNER set to the one
-# email the Access app allows. The front holds no Thread code; its only right in the cluster is to port-forward to
-# the agent's loopback.
+# The chat page's way in: a Cloudflare Tunnel behind Cloudflare Access, so no machine of the owner's has to be on.
+# Nothing listens: cloudflared dials out, and it lets through only requests whose Access login it verified. The tunnel
+# is managed in Cloudflare, as deploy/alchemy.run.ts declares it; the cluster holds only the tunnel's token, in Secret
+# dorf-front/cloudflared (key `token`). deploy/front.sh applies this file, and deploy/follow.sh has the agent read the
+# owner's email from cf-access-authenticated-user-email. The front holds no Thread code; its only right in the cluster
+# is to port-forward to the agent's loopback.
 apiVersion: v1
 kind: Namespace
 metadata: {name: dorf-front}
