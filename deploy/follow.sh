@@ -3,7 +3,8 @@
 # deploy/build.sh runs it in Cloud Build for each commit on main whose CI passed, and deploy/bootstrap.sh vm on one
 # machine. It needs DORF_HOST, DORF_OWNER, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_TEAM and CLOUDFLARE_API_TOKEN, and for a
 # cluster that is not kind, REGISTRY with docker signed in to it.
-# Builds finish out of order, so a commit older than the live one is skipped. The agent's database is copied first.
+# Builds finish out of order, so a commit older than the live one is skipped.
+# A commit that moves Substrate waits until deploy/substrate.sh upgrade has run: the deploy stops before it changes anything.
 # When the deploy fails, the commit that ran before goes back, from its own files, and this exits 1.
 # The live commit is the `commit` annotation on the agent's Deployment.
 set -euo pipefail
@@ -46,16 +47,6 @@ healthy() {
 	return 1
 }
 
-# Putting an older commit back cannot undo what a newer one did to the database, so the last ten copies stay.
-backup() {
-	kubectl -n dorf-gate exec deploy/dorf-agent -- node -e '
-		const fs = require("node:fs"), { DatabaseSync } = require("node:sqlite")
-		const dir = `${process.env.DORF_DATA}/backups`
-		fs.mkdirSync(dir, { recursive: true })
-		new DatabaseSync(`${process.env.DORF_DATA}/agent.sqlite`).prepare("VACUUM INTO ?").run(`${dir}/${process.argv[1]}.sqlite`)
-		for (const old of fs.readdirSync(dir).sort().slice(0, -10)) fs.rmSync(`${dir}/${old}`)' "$(date -u +%Y%m%dT%H%M%SZ)-$1"
-}
-
 # One commit's deploy, run in its checkout: Dorf, its front, then proof that the front lets no one in without a login
 # and that the agent answers. Chained with &&, since bash ignores `set -e` in a function an `if` calls.
 put() {
@@ -69,7 +60,10 @@ if [ -n "$live" ] && [ "$live" != "$sha" ] && git merge-base --is-ancestor "$sha
 	echo "${live:0:7} is live and holds ${sha:0:7}"
 	exit 0
 fi
-backup "${live:-unrecorded}" || echo "no copy of the agent's database was made" >&2
+source deploy/substrate.env
+installed=$(deploy/substrate.sh installed)
+[ "$installed" = "$SUBSTRATE_VERSION" ] ||
+	{ echo "${sha:0:7} needs Substrate $SUBSTRATE_VERSION and the cluster runs $installed: run deploy/substrate.sh upgrade, then deploy again" >&2; exit 1; }
 if put; then
 	kubectl -n dorf-gate annotate deployment dorf-agent commit="$sha" --overwrite >/dev/null
 	echo "${sha:0:7} is live"

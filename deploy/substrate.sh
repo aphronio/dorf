@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy/substrate.sh install [version] | upgrade | rollback | worker-image
+# deploy/substrate.sh install [version] | upgrade | rollback | worker-image | installed
 # install: KIND=1 creates a kind cluster first; PROJECT and ZONE fit the install to the GKE cluster of deploy/bootstrap.sh.
 # Keep the agent running throughout: it drains Sandboxes off workers as they roll.
 set -euo pipefail
@@ -15,7 +15,16 @@ step() { local t=$SECONDS; echo "=== $1"; "${@:2}"; echo "=== $1 done in $((SECO
 checkout() { [ -d "$2" ] || git clone -q --depth 1 --branch "$1" https://github.com/agent-substrate/substrate "$2"; }
 # Image pulls on a fresh node can outlast ate-setup's default 60 s rollout wait.
 setup() { (cd "$1" && go run ./cmd/ate-setup "${@:2}" --rollout-timeout 1h); }
-record() { ls -t "$RECORDS"/*.yaml | head -1; }
+# ate-setup records each install on the machine that ran it; a copy in the cluster lets any machine upgrade it.
+save_record() {
+	kubectl -n ate-system create configmap ate-setup-record --from-file=record.yaml="$RECORDS/$(kubectl config current-context).yaml" \
+		--dry-run=client -o yaml | kubectl apply -f - >/dev/null
+}
+record() {
+	mkdir -p "$WORK"
+	kubectl -n ate-system get configmap ate-setup-record -o jsonpath='{.data.record\.yaml}' >"$WORK/record.yaml"
+	echo "$WORK/record.yaml"
+}
 installed() {
 	local image
 	image=$(kubectl -n ate-system get deploy ate-api-server -o jsonpath='{.spec.template.spec.containers[0].image}')
@@ -50,6 +59,7 @@ install() {
 	step ate-system setup "$src" deploy ate-system --image-repo "$REPO" --image-tag "$version" "${gke[@]}" \
 		--credential-provider='{"name":"k8s.io"}' \
 		--ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/atenet-client,spiffe://cluster.local/ns/dorf-gate/sa/dorf-gate
+	save_record
 	(cd "$src" && go install ./cmd/kubectl-ate)
 }
 
@@ -103,6 +113,7 @@ upgrade() {
 	step workers roll_workers "$new"
 	control_plane "$WORK/new" "$WORK/new.yaml"
 	step ate-system setup "$WORK/new" deploy ate-system --config "$WORK/new.yaml" --setup-csi=none
+	save_record
 	(cd "$WORK/new" && go install ./cmd/kubectl-ate)
 }
 
@@ -123,5 +134,6 @@ install) install "${2:-}" ;;
 upgrade) upgrade ;;
 rollback) rollback ;;
 worker-image) worker_image "$(installed)" gvisor ;;
-*) echo "usage: $0 install [version] | upgrade | rollback | worker-image" >&2; exit 2 ;;
+installed) installed ;;
+*) echo "usage: $0 install [version] | upgrade | rollback | worker-image | installed" >&2; exit 2 ;;
 esac

@@ -89,3 +89,15 @@ The commit's `deploy` status turns red, and the commit that ran before is live a
 gcloud builds list --region=us-central1 --limit=5
 gcloud builds log <build> --region=us-central1
 ```
+
+## Moving Agent Substrate
+
+A commit that changes `SUBSTRATE_VERSION` in [`substrate.env`](substrate.env) does not deploy until the cluster runs
+that release: its deploy stops before it changes anything, and its `deploy` status says to upgrade. From any machine
+signed in to the project (`gcloud container clusters get-credentials dorf`), with Go:
+
+```text
+deploy/substrate.sh upgrade                  # reads the install's record from ConfigMap ate-system/ate-setup-record
+deploy/substrate.sh rollback                 # only if the upgrade failed partway
+gcloud builds retry <build> --region=us-central1   # the commit's failed build, which now deploys it
+```
