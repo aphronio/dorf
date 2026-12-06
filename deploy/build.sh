@@ -3,6 +3,11 @@
 # last commit back, and set the commit's `deploy` status on GitHub to pass or fail. Everything this prints goes to the
 # project's Cloud Logging, which only the project's members read.
 # The trigger gives the deployment's names (deploy/.env.example); the registry and the cluster's zone come from the project.
+# A build's log, and running a failed build again (after deploy/substrate.sh upgrade, say); gcloud has no retry command:
+#   gcloud builds list --region=us-central1
+#   gcloud builds log <build> --region=us-central1
+#   curl -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+#     https://cloudbuild.googleapis.com/v1/projects/<PROJECT>/locations/us-central1/builds/<build>:retry
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
